@@ -1,0 +1,362 @@
+"""Persistent SQLite catalogue and the desktop worker's request surface."""
+import contextlib
+import os
+import sqlite3
+import threading
+from pathlib import Path
+from uuid import uuid4
+
+import faces
+import media
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS roots(id INTEGER PRIMARY KEY,path TEXT NOT NULL,path_key TEXT NOT NULL,
+ mode TEXT NOT NULL,destination TEXT NOT NULL,dest_key TEXT NOT NULL,UNIQUE(path_key,mode,dest_key));
+CREATE TABLE IF NOT EXISTS photos(id INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT NOT NULL,path_key TEXT UNIQUE NOT NULL,
+ folder TEXT NOT NULL,folder_key TEXT NOT NULL,name TEXT NOT NULL,captured TEXT NOT NULL,width INTEGER,height INTEGER,
+ bytes INTEGER,mtime INTEGER,format TEXT,hash TEXT NOT NULL,phash TEXT,colour BLOB,available INTEGER NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS photo_dates ON photos(available,captured,id);
+CREATE INDEX IF NOT EXISTS photo_hashes ON photos(available,hash,id);
+CREATE INDEX IF NOT EXISTS photo_folders ON photos(available,folder_key);
+CREATE TABLE IF NOT EXISTS members(root_id INTEGER REFERENCES roots(id),source_key TEXT,photo_id INTEGER REFERENCES photos(id),
+ source_hash TEXT,source_bytes INTEGER,source_mtime INTEGER,seen_job INTEGER,PRIMARY KEY(root_id,source_key));
+CREATE INDEX IF NOT EXISTS member_photo ON members(photo_id);
+CREATE TABLE IF NOT EXISTS suppressed(root_id INTEGER,source_key TEXT,hash TEXT,PRIMARY KEY(root_id,source_key,hash));
+CREATE TABLE IF NOT EXISTS recycle_intents(photo_id INTEGER PRIMARY KEY REFERENCES photos(id));
+CREATE TABLE IF NOT EXISTS bands(bucket INTEGER,photo_id INTEGER REFERENCES photos(id),PRIMARY KEY(bucket,photo_id));
+CREATE INDEX IF NOT EXISTS bands_photo ON bands(photo_id);
+CREATE TABLE IF NOT EXISTS similar(a INTEGER REFERENCES photos(id),b INTEGER REFERENCES photos(id),PRIMARY KEY(a,b));
+CREATE INDEX IF NOT EXISTS similar_b ON similar(b);
+CREATE TABLE IF NOT EXISTS reviews(a INTEGER,b INTEGER,PRIMARY KEY(a,b));
+CREATE INDEX IF NOT EXISTS reviews_b ON reviews(b);
+CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,root_id INTEGER REFERENCES roots(id),state TEXT DEFAULT 'queued',
+ phase TEXT DEFAULT 'Discovering',done INTEGER DEFAULT 0,total INTEGER DEFAULT 0,errors INTEGER DEFAULT 0,
+ message TEXT DEFAULT '', discovery_ok INTEGER DEFAULT 1, face_cursor INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS job_state ON jobs(state,id);
+CREATE TABLE IF NOT EXISTS work_files(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
+ path TEXT NOT NULL,completed INTEGER DEFAULT 0,UNIQUE(job_id,path));
+CREATE INDEX IF NOT EXISTS pending_files ON work_files(job_id,completed,id);
+"""
+
+PHOTO_FIELDS = ("id", "name", "path", "folder", "captured", "width", "height", "bytes", "format")
+EXACT = """SELECT p.id a,q.id b FROM
+ (SELECT hash,MIN(id) first_id FROM photos WHERE available=1 GROUP BY hash HAVING COUNT(*)>1) g
+ JOIN photos p ON p.id=g.first_id JOIN photos q ON q.available=1 AND q.hash=g.hash AND q.id>p.id
+ LEFT JOIN reviews r ON r.a=p.id AND r.b=q.id WHERE r.a IS NULL"""
+SIMILAR = """SELECT s.a,s.b FROM similar s JOIN photos p ON p.id=s.a AND p.available=1
+ JOIN photos q ON q.id=s.b AND q.available=1 LEFT JOIN reviews r ON r.a=s.a AND r.b=s.b WHERE r.a IS NULL"""
+OK = {"ok": True}
+
+
+def setup_search(db):
+    # External-content FTS indices avoid storing a second copy of every path.
+    for index,table,columns in (("photo_search","photos",("path","captured")), ("person_search","people",("name",))):
+        names = ",".join(columns)
+        new = ",".join("new."+c for c in columns)
+        old = ",".join("old."+c for c in columns)
+        changed = " OR ".join("old."+c+" IS NOT new."+c for c in columns)
+        db.executescript(f"""
+            CREATE VIRTUAL TABLE IF NOT EXISTS {index} USING fts5({names},content='{table}',content_rowid='id',tokenize='trigram');
+            CREATE TRIGGER IF NOT EXISTS {index}_ins AFTER INSERT ON {table} BEGIN
+              INSERT INTO {index}(rowid,{names}) VALUES(new.id,{new}); END;
+            CREATE TRIGGER IF NOT EXISTS {index}_del AFTER DELETE ON {table} BEGIN
+              INSERT INTO {index}({index},rowid,{names}) VALUES('delete',old.id,{old}); END;
+            CREATE TRIGGER IF NOT EXISTS {index}_upd AFTER UPDATE ON {table} WHEN {changed} BEGIN
+              INSERT INTO {index}({index},rowid,{names}) VALUES('delete',old.id,{old});
+              INSERT INTO {index}(rowid,{names}) VALUES(new.id,{new}); END;
+        """)
+    if not db.execute("SELECT 1 FROM settings WHERE key='trigram_v1'").fetchone():
+        for index in ("photo_search","person_search"):
+            db.execute(f"INSERT INTO {index}({index}) VALUES('rebuild')")
+        db.execute("INSERT INTO settings VALUES('trigram_v1','1')")
+
+
+def connect(path):
+    conn = sqlite3.connect(path, timeout=25)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
+
+
+def photo_dict(row):
+    return {key: row[key] for key in PHOTO_FIELDS}
+
+
+def page(params):
+    return min(300, max(1, int(params.get("limit", 100)))), max(0, int(params.get("offset", 0)))
+
+
+def active_photo(db, photo_id):
+    row = db.execute("SELECT * FROM photos WHERE id=? AND available=1", (int(photo_id),)).fetchone()
+    if not row:
+        raise ValueError("This photo is no longer available. Rescan its folder.")
+    return row
+
+
+def checked_file(row, verify_hash=False):
+    file = Path(row["path"])
+    if not file.is_file() or media.reparse(file) or media.key(file.resolve()) != row["path_key"]:
+        raise ValueError("The file is missing or has become a link. Rescan its folder.")
+    if media.signature(file) != (row["bytes"], row["mtime"]) or (verify_hash and media.file_hash(file) != row["hash"]):
+        raise ValueError("A file changed since it was indexed. Rescan before continuing.")
+    return file
+
+
+def confirmed_pair(db, left, right):
+    a, b = sorted((int(left), int(right)))
+    if a == b or db.execute("SELECT 1 FROM reviews WHERE a=? AND b=?", (a,b)).fetchone():
+        raise ValueError("This pair is no longer awaiting review.")
+    first, second = active_photo(db, a), active_photo(db, b)
+    if first["hash"] != second["hash"] and not db.execute("SELECT 1 FROM similar WHERE a=? AND b=?", (a,b)).fetchone():
+        raise ValueError("These files are no longer a matched pair.")
+    return first, second
+
+
+def recycle_file(path):
+    if os.name == "nt":
+        # This implementation uses IFileOperation with FOFX_RECYCLEONDELETE.
+        from send2trash.win.modern import send2trash
+    else:
+        from send2trash import send2trash
+    send2trash(str(path))
+
+
+def finish_recycle(db, photo_id):
+    db.execute("""INSERT OR IGNORE INTO suppressed SELECT m.root_id,m.source_key,m.source_hash FROM members m
+        JOIN roots r ON r.id=m.root_id WHERE m.photo_id=? AND r.mode='copy'""", (photo_id,))
+    db.execute("UPDATE photos SET available=0 WHERE id=?", (photo_id,))
+    db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (photo_id,))
+
+
+class Catalogue:
+    def __init__(self, data_dir, models_dir):
+        self.data = Path(data_dir).resolve()
+        self.models = Path(models_dir).resolve()
+        for folder in (self.data, self.data/"thumbs", self.data/"previews", self.data/"faces"):
+            folder.mkdir(parents=True, exist_ok=True)
+        self.database = self.data / "catalogue.sqlite3"
+        with contextlib.closing(connect(self.database)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript(SCHEMA)
+            faces.init_schema(db)
+            setup_search(db)
+            db.execute("INSERT OR IGNORE INTO settings VALUES('library',?)", (uuid4().hex,))
+            db.execute("INSERT OR IGNORE INTO settings VALUES('paused','0')")
+            self.token = db.execute("SELECT value FROM settings WHERE key='library'").fetchone()[0]
+            for row in db.execute("SELECT p.id,p.path FROM photos p JOIN recycle_intents t ON t.photo_id=p.id").fetchall():
+                if Path(row["path"]).exists():
+                    db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (row["id"],))
+                else:
+                    finish_recycle(db,row["id"])
+            db.commit()
+        self.wake = threading.Event()
+        self.stop = threading.Event()
+        self.files_lock = threading.RLock()
+        self.status_lock = threading.Lock()
+        self.status_watch = sqlite3.connect(self.database,check_same_thread=False)
+        self.status_version = None
+        self.status_value = None
+        self.engine = None
+        from scanning import run_scanner
+        self.thread = threading.Thread(target=run_scanner, args=(self,), name="stillroom-index", daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.stop.set()
+        self.wake.set()
+        self.thread.join(timeout=8)
+        with self.status_lock:
+            self.status_watch.close()
+
+    def import_root(self, db, params):
+        mode = params.get("mode")
+        if mode not in ("index", "copy"):
+            raise ValueError("Choose an import mode.")
+        raw = params.get("path")
+        if not isinstance(raw, str) or not raw.strip() or not Path(raw).is_absolute():
+            raise ValueError("Select an absolute source folder.")
+        source = Path(raw).resolve(strict=True)
+        if not source.is_dir() or source.is_relative_to(self.data):
+            raise ValueError("Select a photo folder outside Stillroom's application data.")
+        dest = ""
+        if mode == "copy":
+            raw_dest = params.get("destination")
+            if not isinstance(raw_dest, str) or not Path(raw_dest).is_absolute():
+                raise ValueError("Select a destination folder.")
+            target = Path(raw_dest).resolve(strict=True)
+            if not target.is_dir() or target.is_relative_to(source) or source.is_relative_to(target) or target.is_relative_to(self.data):
+                raise ValueError("Choose separate source and destination folders, outside each other and application data.")
+            dest = str(target)
+        index = (media.key(source), mode, media.key(dest) if dest else "")
+        db.execute("INSERT OR IGNORE INTO roots(path,path_key,mode,destination,dest_key) VALUES(?,?,?,?,?)",
+                   (str(source), index[0], mode, dest, index[2]))
+        rid = db.execute("SELECT id FROM roots WHERE path_key=? AND mode=? AND dest_key=?", index).fetchone()[0]
+        self.enqueue(db, rid)
+        return OK
+
+    @staticmethod
+    def enqueue(db, root_id):
+        if not db.execute("SELECT 1 FROM jobs WHERE root_id=? AND state IN ('queued','active')", (root_id,)).fetchone():
+            db.execute("INSERT INTO jobs(root_id) VALUES(?)", (root_id,))
+
+    def status(self, db):
+        # data_version on one long-lived observer changes on every commit from
+        # either connection. Idle polling therefore needs no table aggregation.
+        with self.status_lock:
+            version = self.status_watch.execute("PRAGMA data_version").fetchone()[0]
+            if version != self.status_version:
+                self.status_value = self._read_status(db)
+                self.status_version = version
+            return self.status_value
+
+    def _read_status(self, db):
+        roots = [dict(r) for r in db.execute("""SELECT r.id,r.path,r.mode,r.destination,
+            (SELECT CASE WHEN j.errors>0 THEN j.message END FROM jobs j WHERE j.root_id=r.id
+             AND j.state IN ('complete','failed') ORDER BY j.id DESC LIMIT 1) lastError
+            FROM roots r ORDER BY r.id""")]
+        job = db.execute("SELECT * FROM jobs WHERE state IN ('active','queued') ORDER BY id LIMIT 1").fetchone()
+        pending = job is not None
+        if not job:
+            job = db.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT 1").fetchone()
+        details = {"state":"idle","phase":"","done":0,"total":0,"errors":0,"message":""}
+        if job:
+            paused = db.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0] == '1'
+            details.update({k: job[k] for k in ("phase","done","total","errors","message")})
+            details["state"] = ("paused" if paused else "running") if pending else ("error" if job["state"] == "failed" else "idle")
+        counts = [db.execute("SELECT COUNT(*) FROM ("+sql+")").fetchone()[0] for sql in (EXACT,SIMILAR)]
+        people = db.execute("SELECT COUNT(DISTINCT f.person_id) FROM faces f JOIN photos p ON p.id=f.photo_id WHERE p.available=1").fetchone()[0]
+        return {"total":db.execute("SELECT COUNT(*) FROM photos WHERE available=1").fetchone()[0],
+                "roots":roots,"job":details,"people":people,"exact":counts[0],"similar":counts[1]}
+
+    def photos(self, db, params):
+        parts = ["p.available=1"]
+        values = []
+        if params.get("folder"):
+            parts.append("p.folder_key=?")
+            values.append(media.key(params["folder"]))
+        if params.get("person"):
+            parts.append("EXISTS(SELECT 1 FROM faces f WHERE f.photo_id=p.id AND f.person_id=?)")
+            values.append(int(params["person"]))
+        for term in str(params.get("query") or "").split()[:20]:
+            if len(term) >= 3 and "\x00" not in term:
+                literal = '"' + term.replace('"','""') + '"'
+                parts.append("""p.id IN (
+                    SELECT rowid FROM photo_search WHERE photo_search MATCH ?
+                    UNION SELECT f.photo_id FROM faces f WHERE f.person_id IN
+                    (SELECT rowid FROM person_search WHERE person_search MATCH ?))""")
+                values.extend([literal,literal])
+                continue
+            escaped = term.replace("!","!!").replace("%","!%").replace("_","!_")
+            text = "%"+escaped+"%"
+            parts.append("""(p.path LIKE ? ESCAPE '!' OR p.captured LIKE ? ESCAPE '!' OR EXISTS
+              (SELECT 1 FROM faces f JOIN people g ON g.id=f.person_id WHERE f.photo_id=p.id AND g.name LIKE ? ESCAPE '!'))""")
+            values.extend([text, text, text])
+        source = " FROM photos p WHERE " + " AND ".join(parts)
+        total = db.execute("SELECT COUNT(*)"+source, values).fetchone()[0]
+        direction = "ASC" if params.get("order") == "oldest" else "DESC"
+        rows = db.execute("SELECT p.*"+source+f" ORDER BY p.captured {direction},p.id {direction} LIMIT ? OFFSET ?",
+                          (*values,*page(params)))
+        return {"items":[photo_dict(r) for r in rows],"total":total}
+
+    def duplicates(self, db, params):
+        sql = {"exact":EXACT,"similar":SIMILAR}.get(params.get("kind"))
+        if not sql:
+            raise ValueError("Choose exact or similar comparisons.")
+        count = db.execute("SELECT COUNT(*) FROM ("+sql+")").fetchone()[0]
+        pairs = db.execute("SELECT a,b FROM ("+sql+") ORDER BY a,b LIMIT ? OFFSET ?",page(params)).fetchall()
+        ids = set(value for pair in pairs for value in pair)
+        items = {}
+        if ids:
+            rows = db.execute("SELECT * FROM photos WHERE id IN ("+",".join("?"*len(ids))+")", tuple(ids))
+            items = {row["id"]:photo_dict(row) for row in rows}
+        return {"items":[{"a":items[a],"b":items[b]} for a,b in pairs],"total":count}
+
+    def request(self, method, params):
+        with contextlib.closing(connect(self.database)) as db:
+            result = self.dispatch(db, method, params)
+            db.commit()
+        if method in ("import","rescan","pause","resume"):
+            self.wake.set()
+        return result
+
+    def dispatch(self, db, method, p):
+        if method == "status": return self.status(db)
+        if method == "photos": return self.photos(db,p)
+        if method == "duplicates": return self.duplicates(db,p)
+        if method == "folders":
+            return [dict(r) for r in db.execute("SELECT folder path,COUNT(*) count FROM photos WHERE available=1 GROUP BY folder_key ORDER BY folder_key")]
+        if method == "import": return self.import_root(db,p)
+        if method == "remove_root":
+            rid = int(p["id"])
+            with self.files_lock:
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("SELECT 1 FROM jobs WHERE root_id=? AND state IN ('queued','active')",(rid,)).fetchone():
+                    raise ValueError("This folder is being scanned. Finish or resume its scan before removing it.")
+                db.execute("""UPDATE photos SET available=0 WHERE id IN
+                  (SELECT m.photo_id FROM members m WHERE m.root_id=? AND NOT EXISTS
+                  (SELECT 1 FROM members shared WHERE shared.photo_id=m.photo_id AND shared.root_id<>?))""",(rid,rid))
+                db.execute("DELETE FROM members WHERE root_id=?",(rid,))
+                db.execute("DELETE FROM suppressed WHERE root_id=?",(rid,))
+                db.execute("DELETE FROM jobs WHERE root_id=?",(rid,))
+                db.execute("DELETE FROM roots WHERE id=?",(rid,))
+                db.commit()
+            return OK
+        if method == "rescan":
+            for row in db.execute("SELECT id FROM roots").fetchall(): self.enqueue(db,row[0])
+            return OK
+        if method in ("pause","resume"):
+            if method == "resume" or db.execute("SELECT 1 FROM jobs WHERE state IN ('active','queued')").fetchone():
+                db.execute("UPDATE settings SET value=? WHERE key='paused'", ("1" if method=="pause" else "0",))
+            return OK
+        if method == "photo":
+            with self.files_lock:
+                row = active_photo(db,p["id"])
+                original = checked_file(row)
+                preview = self.data / "previews" / (str(row["id"])+".jpg")
+                if not preview.is_file():
+                    media.atomic_jpeg(media.read_image(original,2400),preview,90)
+                return photo_dict(row)
+        if method in ("keep_both","recycle"):
+            with self.files_lock:
+                db.execute("BEGIN IMMEDIATE")
+                if method == "keep_both":
+                    a,b = confirmed_pair(db,p["a"],p["b"])
+                    db.execute("INSERT INTO reviews(a,b) VALUES(?,?)",(a["id"],b["id"]))
+                else:
+                    a,b = confirmed_pair(db,p["id"],p["keepId"])
+                    selected = a if a["id"]==int(p["id"]) else b
+                    kept = b if selected["id"]==a["id"] else a
+                    checked_file(kept,True)
+                    removed = checked_file(selected,True)
+                    # If power fails after the shell succeeds, recover this
+                    # intent on launch before a copy-mode rescan can recreate it.
+                    db.execute("INSERT INTO recycle_intents VALUES(?)", (selected["id"],))
+                    db.commit()
+                    try:
+                        recycle_file(removed)
+                    except Exception:
+                        if removed.exists():
+                            db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (selected["id"],))
+                        else:
+                            finish_recycle(db,selected["id"])
+                        db.commit()
+                        raise
+                    if removed.exists():
+                        db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (selected["id"],))
+                        db.commit()
+                        raise OSError("Windows did not recycle the selected file.")
+                    finish_recycle(db,selected["id"])
+                db.commit()
+            return OK
+        if method == "people": return faces.people(db)
+        if method == "person_faces": return faces.person_faces(db,int(p["id"]))
+        if method in ("name_person","merge_people","split_face"):
+            with self.files_lock:
+                if method == "name_person": result = faces.name_person(db,int(p["id"]),p["name"])
+                elif method == "merge_people": result = faces.merge_people(db,int(p["sourceId"]),int(p["targetId"]))
+                else: result = faces.split_face(db,int(p["faceId"]))
+                db.commit()
+                return result
+        raise ValueError("Unknown library operation.")

@@ -1,0 +1,23 @@
+[package]
+name = "stillroom"
+version = "1.0.0"
+description = "A local desktop photo library"
+authors = ["Stillroom"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde_json = "1"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+strip = true
+codegen-units = 8

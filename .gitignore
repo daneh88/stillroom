@@ -1,0 +1,9 @@
+node_modules/
+dist/
+runtime/
+.build/
+src-tauri/target/
+src-tauri/gen/
+__pycache__/
+.pytest_cache/
+*.pyc

@@ -1,0 +1,257 @@
+"""Offline face detection, matching, and user-curated People groups."""
+
+import hashlib
+import os
+from pathlib import Path
+from threading import Lock
+
+import numpy as np
+from PIL import Image
+
+from media import atomic_jpeg
+
+
+DETECTOR = "face_detection_yunet_2023mar.onnx"
+RECOGNISER = "face_recognition_sface_2021dec.onnx"
+MODEL_DIGESTS = {
+    DETECTOR: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    RECOGNISER: "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+}
+# A conservative cosine threshold. Close calls remain separate for manual review.
+MIN_SIMILARITY = 0.52
+MIN_LEAD = 0.035
+
+
+def init_schema(db):
+    statements = (
+        "CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "name TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE IF NOT EXISTS faces (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE, "
+        "person_id INTEGER NOT NULL REFERENCES people(id), embedding BLOB NOT NULL, "
+        "x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo_id)",
+        "CREATE INDEX IF NOT EXISTS faces_person_id ON faces(person_id, id)",
+        "CREATE TABLE IF NOT EXISTS face_scans (photo_id INTEGER PRIMARY KEY "
+        "REFERENCES photos(id) ON DELETE CASCADE, content_hash TEXT NOT NULL)",
+    )
+    for statement in statements:
+        db.execute(statement)
+
+
+def _new_person(db):
+    return db.execute("INSERT INTO people DEFAULT VALUES").lastrowid
+
+
+def _unit_vector(feature):
+    vector = np.asarray(feature, dtype="<f4").reshape(-1)
+    length = np.linalg.norm(vector)
+    if not np.isfinite(length) or length <= 0:
+        raise ValueError("Face recognition produced an invalid feature vector.")
+    return vector / length
+
+
+def _representatives(db, photo_id):
+    # Two indexed lookups per group. The first sample anchors the group while
+    # the latest sample accommodates changes in appearance over time.
+    rows = db.execute("""
+        SELECT id,
+            (SELECT embedding FROM faces WHERE person_id = p.id AND photo_id <> ?
+             ORDER BY id ASC LIMIT 1),
+            (SELECT embedding FROM faces WHERE person_id = p.id AND photo_id <> ?
+             ORDER BY id DESC LIMIT 1)
+        FROM people p
+    """, (photo_id, photo_id))
+    ids, vectors = [], []
+    for person_id, first, last in rows:
+        if first is not None:
+            ids.append(person_id)
+            vectors.append((np.frombuffer(first, dtype="<f4"), np.frombuffer(last, dtype="<f4")))
+    return ids, np.asarray(vectors)
+
+
+def _match(vector, ids, vectors, used_people):
+    if not ids:
+        return None
+    scores = (vectors @ vector).max(axis=1)
+    for index, person_id in enumerate(ids):
+        if person_id in used_people:
+            scores[index] = -1
+    best = int(np.argmax(scores))
+    score = scores[best]
+    if score < MIN_SIMILARITY:
+        return None
+    scores[best] = -1
+    return ids[best] if score - scores.max() >= MIN_LEAD else None
+
+
+def _overlap(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    width = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    height = max(0, min(ay + ah, by + bh) - max(ay, by))
+    intersection = width * height
+    return intersection / max(1e-12, aw * ah + bw * bh - intersection)
+
+
+class FaceEngine:
+    def __init__(self, models_dir, data_dir):
+        self.models_dir = Path(models_dir)
+        self.crop_dir = Path(data_dir) / "faces"
+        self.crop_dir.mkdir(parents=True, exist_ok=True)
+        self.detector = None
+        self.recogniser = None
+        self.lock = Lock()
+
+    def _load_models(self):
+        if self.recogniser is not None:
+            return
+        import cv2
+
+        for filename, expected in MODEL_DIGESTS.items():
+            path = self.models_dir / filename
+            if not path.is_file():
+                raise FileNotFoundError(f"Bundled face model is missing: {filename}.")
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if digest != expected:
+                raise ValueError(f"Bundled face model failed its integrity check: {filename}.")
+        cv2.setNumThreads(min(4, os.cpu_count() or 1))
+        self.detector = cv2.FaceDetectorYN.create(
+            str(self.models_dir / DETECTOR), "", (320, 320), 0.85, 0.3, 5000
+        )
+        self.recogniser = cv2.FaceRecognizerSF.create(str(self.models_dir / RECOGNISER), "")
+
+    def _detect(self, image):
+        import cv2
+
+        self._load_models()
+        if min(image.size) < 12:
+            return []
+        bgr = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2BGR)
+        height, width = bgr.shape[:2]
+        scale = min(1.0, 1280 / max(height, width))
+        size = (max(1, round(width * scale)), max(1, round(height * scale)))
+        preview = cv2.resize(bgr, size, interpolation=cv2.INTER_AREA) if scale < 1 else bgr
+        self.detector.setInputSize(size)
+        _, detections = self.detector.detect(preview)
+        if detections is None:
+            return []
+        result = []
+        for face in detections:
+            # Project all coordinates, including the five landmarks, onto the source.
+            face = face.copy()
+            face[0:14:2] *= width / size[0]
+            face[1:14:2] *= height / size[1]
+            x, y, w, h = map(float, face[:4])
+            if min(w, h) < 12:
+                continue
+            aligned = self.recogniser.alignCrop(bgr, face)
+            embedding = _unit_vector(self.recogniser.feature(aligned))
+            box = (x / width, y / height, w / width, h / height)
+            result.append((box, embedding))
+        return result
+
+    def _write_crop(self, image, box, face_id):
+        x, y, w, h = box
+        width, height = image.size
+        centre_x, centre_y = (x + w / 2) * width, (y + h / 2) * height
+        side = min(width, height, max(1, round(max(w * width, h * height) * 1.4)))
+        left = max(0, min(width - side, round(centre_x - side / 2)))
+        top = max(0, min(height - side, round(centre_y - side / 2)))
+        crop = image.crop((left, top, left + side, top + side)).convert("RGB")
+        crop.thumbnail((320, 320), Image.Resampling.LANCZOS)
+        atomic_jpeg(crop, self.crop_dir / f"{face_id}.jpg", quality=88)
+
+    def process(self, db, photo_id, oriented_image, content_hash):
+        """Process an upright Pillow image. The caller owns the SQL transaction."""
+        scanned = db.execute(
+            "SELECT content_hash FROM face_scans WHERE photo_id = ?", (photo_id,)
+        ).fetchone()
+        if scanned and scanned[0] == content_hash:
+            return
+        with self.lock:
+            detections = self._detect(oriented_image)
+        previous = list(db.execute(
+            "SELECT id, person_id, embedding, x, y, w, h FROM faces WHERE photo_id = ?",
+            (photo_id,),
+        ))
+        # Retain the exact face id and manual decisions if metadata/re-encoding
+        # changed the file bytes but the same face still occupies the same area.
+        retained = {}
+        for index, (box, vector) in enumerate(detections):
+            candidates = [(float(np.frombuffer(row[2], dtype="<f4") @ vector), i)
+                          for i, row in enumerate(previous) if _overlap(box, row[3:7]) >= 0.35]
+            if candidates:
+                score, i = max(candidates)
+                if score >= MIN_SIMILARITY:
+                    retained[index] = previous.pop(i)
+        for old_face in previous:
+            db.execute("DELETE FROM faces WHERE id = ?", (old_face[0],))
+        representatives = _representatives(db, photo_id) if len(retained) < len(detections) else ([], [])
+        used_people = {row[1] for row in retained.values()}
+        for index, (box, vector) in enumerate(detections):
+            if index in retained:
+                face_id = retained[index][0]
+                db.execute("UPDATE faces SET embedding=?, x=?, y=?, w=?, h=? WHERE id=?",
+                           (vector.tobytes(), *box, face_id))
+            else:
+                person_id = _match(vector, *representatives, used_people) or _new_person(db)
+                used_people.add(person_id)
+                face_id = db.execute(
+                    "INSERT INTO faces(photo_id,person_id,embedding,x,y,w,h) VALUES(?,?,?,?,?,?,?)",
+                    (photo_id, person_id, vector.tobytes(), *box),
+                ).lastrowid
+            self._write_crop(oriented_image, box, face_id)
+        db.executemany("DELETE FROM people WHERE id=? AND NOT EXISTS "
+                       "(SELECT 1 FROM faces WHERE person_id=people.id)",
+                       [(row[1],) for row in previous])
+        db.execute("INSERT INTO face_scans(photo_id,content_hash) VALUES(?,?) "
+                   "ON CONFLICT(photo_id) DO UPDATE SET content_hash=excluded.content_hash",
+                   (photo_id, content_hash))
+
+
+def people(db):
+    rows = db.execute("""
+        SELECT p.id, p.name, min(f.id), count(DISTINCT f.photo_id) FROM people p
+        JOIN faces f ON f.person_id=p.id JOIN photos ph ON ph.id=f.photo_id
+        WHERE ph.available=1 GROUP BY p.id
+        ORDER BY count(DISTINCT f.photo_id) DESC, p.id
+    """)
+    return [dict(id=person_id, name=name, faceId=face_id, count=count)
+            for person_id, name, face_id, count in rows]
+
+
+def person_faces(db, person_id):
+    rows = db.execute("SELECT f.id,f.photo_id FROM faces f JOIN photos ph ON ph.id=f.photo_id "
+                      "WHERE f.person_id=? AND ph.available=1 ORDER BY f.photo_id,f.id", (person_id,))
+    return [dict(id=face_id, photoId=photo_id) for face_id, photo_id in rows]
+
+
+def name_person(db, person_id, name):
+    if not isinstance(name, str) or len(name.strip()) > 200:
+        raise ValueError("Use a name of up to 200 characters.")
+    if db.execute("UPDATE people SET name=? WHERE id=?", (name.strip(), person_id)).rowcount != 1:
+        raise ValueError("Person group no longer exists.")
+    return {"ok": True}
+
+
+def merge_people(db, source_id, target_id):
+    if source_id == target_id or db.execute(
+        "SELECT count(*) FROM people WHERE id IN (?,?)", (source_id, target_id)
+    ).fetchone()[0] != 2:
+        raise ValueError("Choose two different existing people to merge.")
+    db.execute("UPDATE faces SET person_id=? WHERE person_id=?", (target_id, source_id))
+    db.execute("DELETE FROM people WHERE id=?", (source_id,))
+    return {"ok": True}
+
+
+def split_face(db, face_id):
+    found = db.execute("SELECT person_id FROM faces WHERE id=?", (face_id,)).fetchone()
+    if not found:
+        raise ValueError("Face no longer exists.")
+    person_id = _new_person(db)
+    db.execute("UPDATE faces SET person_id=? WHERE id=?", (person_id, face_id))
+    db.execute("DELETE FROM people WHERE id=? AND NOT EXISTS "
+               "(SELECT 1 FROM faces WHERE person_id=people.id)", (found[0],))
+    return {"ok": True}

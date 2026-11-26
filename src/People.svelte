@@ -1,0 +1,69 @@
+<script lang="ts">
+ import {onDestroy} from 'svelte';
+ import {call,media,countLabel,type Person,type Face,type Warn,type Inspect} from './api';
+ import Modal from './Modal.svelte';
+ import Gallery from './Gallery.svelte';
+ import Icon from './Icon.svelte';
+ export let revision:number;
+ export let inspect:Inspect;
+ export let warn:Warn;
+ export let changed:()=>void;
+ let people:Person[]=[],selected=0,faces:Face[]=[],modal:''|'name'|'merge'|'split'='',editing:Person|undefined,target=0,split=0,name='',busy=false,formError='',loading=true,version=0,faceVersion=0,faceLimit=36,groupLimit=36;
+ $: named=people.filter(p=>p.name);
+ $: unknown=people.filter(p=>!p.name);
+ $: current=people.find(p=>p.id===selected);
+ async function refresh(r:number){
+  const read=++version;try{const groups=await call<Person[]>('people');if(read!==version)return;people=groups;if(selected&&!groups.some(p=>p.id===selected))selected=0;}catch(e){if(read===version)warn(e)}finally{if(read===version)loading=false}
+ }
+ async function loadFaces(id:number,r:number){
+  const read=++faceVersion;if(!id){faces=[];return}try{const result=await call<Face[]>('person_faces',{id});if(read===faceVersion)faces=result}catch(e){if(read===faceVersion)warn(e)}
+ }
+ $: refresh(revision);
+ $: loadFaces(selected,revision);
+ function detail(p:Person){selected=p.id;faceLimit=36;faces=[]}
+ function edit(p:Person,mode:'name'|'merge'){editing=p;name=p.name||'';target=0;formError='';modal=mode}
+ function separate(id:number){split=id;formError='';modal='split'}
+ async function save(){
+  if(busy)return;busy=true;formError='';
+  try{
+   if(modal==='name'&&editing){if(!name.trim())throw Error('Enter a name.');await call('name_person',{id:editing.id,name:name.trim()})}
+   else if(modal==='merge'&&editing){if(!target)throw Error('Choose a person to merge into.');await call('merge_people',{sourceId:editing.id,targetId:Number(target)});selected=Number(target)}
+   else if(modal==='split')await call('split_face',{faceId:split});
+   modal='';changed();
+  }catch(e){formError=e instanceof Error?e.message:String(e)}finally{busy=false}
+ }
+ onDestroy(()=>{version++;faceVersion++});
+</script>
+{#if current}
+ <button class="back-link" on:click={()=>selected=0}><Icon name="back" size={15}/>All people</button>
+ <header class="page-head person-detail"><img class="person-avatar" src={media('face',current.faceId)} alt=""/><div><h1>{current.name||'Unnamed person'}</h1><p>{countLabel(current.count,'photo')}</p></div><div class="button-row"><button class="soft-btn" on:click={()=>edit(current!, 'name')}><Icon name="edit" size={15}/>{current.name?'Edit name':'Name person'}</button>{#if people.length>1}<button class="soft-btn" on:click={()=>edit(current!,'merge')}><Icon name="merge" size={15}/>Merge</button>{/if}</div></header>
+ <details class="face-review"><summary>Review face matches <span>{faces.length}</span></summary>
+  <p>Open the original photo to inspect a match. Separate a face to start a new group.</p>
+  <div class="face-strip">{#each faces.slice(0,faceLimit) as f (f.id)}<div><button class="face-thumb" aria-label="Open original photo" title="Open original photo" on:click={()=>inspect(f.photoId)}><img src={media('face',f.id)} alt="" loading="lazy"/></button>{#if faces.length>1}<button class="text-btn" on:click={()=>separate(f.id)}>Separate</button>{/if}</div>{/each}</div>
+  {#if faces.length>faceLimit}<button class="soft-btn" on:click={()=>faceLimit+=36}>Show more faces</button>{/if}
+ </details>
+ <Gallery person={selected} {revision} {warn} {inspect}/>
+{:else}
+ <header class="page-head"><div><h1>People</h1><p>{named.length} named {named.length===1?'person':'people'} <span class="middle-dot">·</span> {unknown.length} to review</p></div></header>
+ {#if loading}<p class="loading">Loading people…</p>
+ {:else if !people.length}<div class="empty-small"><span class="empty-icon"><Icon name="people" size={28}/></span><h2>No people found yet</h2><p>Faces found during a library scan will appear here for you to name.</p></div>{/if}
+ {#if named.length}<div class="group-heading"><h2>Named people</h2></div><div class="people-grid">{#each named.slice(0,groupLimit) as p(p.id)}
+  <button class="person-card" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><strong>{p.name}</strong><small>{countLabel(p.count,'photo')}</small></button>
+ {/each}</div>{/if}
+ {#if unknown.length}<section class="review-section" class:divided={named.length>0}><div class="group-heading"><h2>Needs a name</h2><span class="pill">{unknown.length}</span></div><div class="review-grid">{#each unknown.slice(0,groupLimit) as p(p.id)}
+  <div class="unknown-card"><button class="unknown-main" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><span><strong>Unnamed person</strong><small>{countLabel(p.count,'photo')}</small></span></button><button class="text-btn" on:click={()=>edit(p,'name')}>Name group <Icon name="next" size={13}/></button></div>
+ {/each}</div></section>{/if}
+ {#if Math.max(named.length,unknown.length)>groupLimit}<div class="more"><button class="soft-btn" on:click={()=>groupLimit+=36}>Show more people</button></div>{/if}
+{/if}
+{#if modal}
+ <Modal title={modal==='name'?'Name person':modal==='merge'?'Merge people':'Separate face'} close={()=>{if(!busy)modal=''}}>
+  <form class="modal-body" on:submit|preventDefault={save}>
+   <header class="modal-heading"><h2>{modal==='name'?(editing?.name?'Edit name':'Name this person'):modal==='merge'?'Merge people':'Separate this face?'}</h2><button type="button" class="circle-btn" aria-label="Close" disabled={busy} on:click={()=>modal=''}><Icon name="close" size={17}/></button></header>
+   {#if modal==='name'&&editing}<div class="person-summary"><img src={media('face',editing.faceId)} alt=""/><span>{countLabel(editing.count,'photo')} in this group</span></div><label class="form-field">Name<input maxlength="100" bind:value={name} placeholder="Enter a name" required/></label>
+   {:else if modal==='merge'&&editing}<p>Move all matches for <strong>{editing.name||'this unnamed person'}</strong> into the selected group.</p><label class="form-field">Merge into<select bind:value={target} required><option value={0} disabled>Choose a person</option>{#each people.filter(p=>p.id!==editing?.id) as p}<option value={p.id}>{p.name||'Unnamed group '+p.id} · {countLabel(p.count,'photo')}</option>{/each}</select></label>
+   {:else}<p>This face will move into a new unnamed group. The original photo stays in your library.</p>{/if}
+   {#if formError}<p class="form-error" role="alert">{formError}</p>{/if}
+   <div class="modal-actions"><button type="button" class="soft-btn" disabled={busy} on:click={()=>modal=''}>Cancel</button><button class="primary-btn" type="submit" disabled={busy||(modal==='merge'&&!target)||(modal==='name'&&!name.trim())}>{busy?'Saving…':modal==='name'?'Save name':modal==='merge'?'Merge groups':'Separate face'}</button></div>
+  </form>
+ </Modal>
+{/if}

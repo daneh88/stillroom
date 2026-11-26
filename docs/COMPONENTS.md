@@ -1,0 +1,17 @@
+# Distribution components
+
+The Windows installer includes the desktop host, web interface, Python runtime, native codecs and face models. Microsoft Edge WebView2 is supplied by the operating system. Build-time package resolution is recorded in `src-tauri/Cargo.lock`, `package-lock.json` and `engine/requirements.txt`.
+
+| Component | Use | Upstream |
+| --- | --- | --- |
+| Tauri | Native Windows window, process isolation and local media protocol | [tauri](https://github.com/tauri-apps/tauri) |
+| Svelte | Packaged user interface | [svelte](https://github.com/sveltejs/svelte) |
+| CPython and SQLite | Local worker and catalogue | [www.python.org](https://www.python.org/) and [sqlite.org](https://sqlite.org/) |
+| Pillow and pillow-heif | Metadata, previews and still-image decoding | [Pillow](https://github.com/python-pillow/Pillow) and [pillow_heif](https://github.com/bigcat88/pillow_heif) |
+| OpenCV and NumPy | Perceptual fingerprints and CPU face inference | [opencv.org](https://opencv.org/) and [numpy.org](https://numpy.org/) |
+| BLAKE3 | File-content hashes | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) |
+| Send2Trash and pywin32 | Windows shell recycling | [send2trash](https://github.com/arsenetar/send2trash) and [pywin32](https://github.com/mhammond/pywin32) |
+| YuNet and SFace | Face detection and feature extraction | See the pinned versions and notices in [the models directory](../engine/models/README.md). |
+| Instrument Serif and DM Sans | Display and interface fonts | [instrumentserif](https://github.com/google/fonts/tree/main/ofl/instrumentserif) and [dmsans](https://github.com/google/fonts/tree/main/ofl/dmsans) |
+
+Font notices are in `brand/licences`. Model licences sit beside the weights. The Windows distribution includes wheel-supplied notices under `engine/_internal/licences`, including the image codecs’ upstream notices.

@@ -1,0 +1,26 @@
+import {invoke,convertFileSrc} from '@tauri-apps/api/core';
+
+export interface Photo {id:number;name:string;path:string;folder:string;captured:string;width:number;height:number;bytes:number;format:string}
+export interface Root {id:number;path:string;mode:'index'|'copy';destination?:string;lastError?:string|null}
+export interface Folder {path:string;count:number}
+export interface Person {id:number;name:string;faceId:number;count:number}
+export interface Face {id:number;photoId:number}
+export interface Pair {a:Photo;b:Photo}
+export interface Job {state:'running'|'idle'|'paused'|'error';phase:string;done:number;total:number;errors:number;message:string}
+export interface Library {total:number;roots:Root[];job:Job;people:number;exact:number;similar:number}
+export interface Page<T> {items:T[];total:number}
+export type View='timeline'|'people'|'folders'|'duplicates';
+export type Warn=(error:unknown)=>void;
+export type Inspect=(id:number,items?:Photo[])=>void;
+export const call=<T>(method:string,params:Record<string,unknown>={})=>invoke<T>('api',{method,params});
+export const chooseFolder=()=>invoke<string|null>('pick_folder');
+export const revealPhoto=(id:number)=>invoke<void>('reveal_photo',{id});
+export const media=(kind:'thumb'|'face'|'preview',id:number,revision=0)=>convertFileSrc(kind+'/'+id,'stillmedia')+(revision?'?v='+revision:'');
+export const formatBytes=(n:number)=>n>=1048576?new Intl.NumberFormat('en-GB',{maximumFractionDigits:1}).format(n/1048576)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+export const fileName=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)||path;
+export function dayLabel(iso:string,options:Intl.DateTimeFormatOptions={day:'numeric',month:'long',year:'numeric'}){
+ const day=iso.slice(0,10);const date=new Date(day+'T12:00:00');return Number.isNaN(date.getTime())?'Unknown date':date.toLocaleDateString('en-GB',options);
+}
+export function explain(error:unknown){return error instanceof Error?error.message:String(error||'The operation could not be completed.');}
+export const num=(n:number)=>n.toLocaleString('en-GB');
+export const countLabel=(n:number,word:string)=>num(n)+' '+word+(n===1?'':'s');

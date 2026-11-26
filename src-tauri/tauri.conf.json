@@ -1,0 +1,10 @@
+{
+  "$schema":"https://schema.tauri.app/config/2",
+  "productName":"Stillroom","version":"1.0.0","identifier":"studio.stillroom.photos",
+  "build":{"frontendDist":"../dist","devUrl":"http://127.0.0.1:1420","beforeDevCommand":"npm run dev","beforeBuildCommand":"npm run build"},
+  "app":{
+    "windows":[{"label":"main","title":"Stillroom","width":1360,"height":870,"minWidth":800,"minHeight":570,"resizable":true,"center":true}],
+    "security":{"csp":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: http://stillmedia.localhost https://stillmedia.localhost stillmedia:; connect-src ipc: http://ipc.localhost 'self'; object-src 'none'; base-uri 'self'"}
+  },
+  "bundle":{"active":true,"targets":["nsis"],"publisher":"Stillroom","shortDescription":"Your offline photo library","icon":["icons/32x32.png","icons/128x128.png","icons/icon.ico"],"resources":{"../runtime/":"engine/","../engine/models/":"models/","../brand/licences/":"licences/"},"windows":{"webviewInstallMode":{"type":"skip"},"nsis":{"installMode":"currentUser","installerIcon":"icons/icon.ico"}}}
+}

@@ -15,6 +15,9 @@ from pillow_heif import register_heif_opener
 import video_media
 
 register_heif_opener()
+# Grid thumbnails stay sharp on 200% displays; similarity is still measured at 560px.
+THUMB_SIZE = 1024
+SIMILARITY_SIZE = 560
 EXTENSIONS = {".jpg", ".jpeg", ".jpe", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".heic", ".heif"} | set(video_media.FORMATS)
 
 
@@ -120,8 +123,10 @@ def inspect_photo(path, fallback):
         captured = capture_date(source, fallback)
         fmt = source.format or path.suffix[1:].upper()
         content_id = video_media.still_identifier(source)
-        preview = rgb_image(source, 560)
-    tiny = preview.resize((32, 32), Image.Resampling.LANCZOS)
+        preview = rgb_image(source, THUMB_SIZE)
+    measured = preview.copy()
+    measured.thumbnail((SIMILARITY_SIZE, SIMILARITY_SIZE), Image.Resampling.LANCZOS)
+    tiny = measured.resize((32, 32), Image.Resampling.LANCZOS)
     pixels = np.array(tiny.convert("L"), np.float32)
     dct = cv2.dct(pixels)[:8, :8].ravel()
     threshold = np.median(dct[1:])

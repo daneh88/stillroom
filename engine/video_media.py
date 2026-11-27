@@ -9,6 +9,8 @@ from pathlib import Path
 import cv2
 from PIL import Image, ImageDraw
 
+POSTER_SIZE = 1024  # matches media.THUMB_SIZE
+
 
 FORMATS = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
 UUID = re.compile(rb"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -141,7 +143,7 @@ def inspect_movie(path, fallback):
             if ok:
                 poster = Image.fromarray(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB))
                 info["size"] = poster.size
-                poster.thumbnail((560,560),Image.Resampling.LANCZOS)
+                poster.thumbnail((POSTER_SIZE,POSTER_SIZE),Image.Resampling.LANCZOS)
         finally: capture.release()
     if not math.isfinite(duration) or duration < 0: duration=0
     if poster:

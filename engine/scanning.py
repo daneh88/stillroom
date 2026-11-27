@@ -347,6 +347,7 @@ def run_scanner(app):
             job = db.execute("SELECT * FROM jobs WHERE state IN ('queued','active') ORDER BY id LIMIT 1").fetchone()
             if not job:
                 if app.text_index.step(db): continue
+                if app.derivatives.step(db): continue
                 app.wake.wait(1.0)
                 app.wake.clear()
                 continue

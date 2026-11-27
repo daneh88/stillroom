@@ -31,7 +31,7 @@ def thumbnail(path):
         get_image = c.WINFUNCTYPE(w.LONG,c.c_void_p,w.SIZE,w.DWORD,c.POINTER(w.HBITMAP))(vtable[3])
         try:
             bitmap = w.HBITMAP()
-            if get_image(factory,w.SIZE(560,560),8,c.byref(bitmap))!=0: return None
+            if get_image(factory,w.SIZE(1024,1024),8,c.byref(bitmap))!=0: return None
             try: return bitmap_image(gdi,bitmap)
             finally: gdi.DeleteObject(bitmap)
         finally:

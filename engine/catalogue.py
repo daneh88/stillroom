@@ -12,6 +12,7 @@ import match_bulk
 import match_notice
 import storage
 import text_index
+import derivatives
 import people_review
 import media
 import phone_transfer
@@ -239,6 +240,7 @@ class Catalogue:
             setup_search(db)
             text_index.init(db)
             self.text_index=text_index.TextIndex(self,db)
+            self.derivatives=derivatives.Upgrade(self)
             previous = db.execute("SELECT value FROM settings WHERE key='semantic_version'").fetchone()
             if previous is None or previous[0] != tags.MODEL_VERSION:
                 count = db.execute("SELECT COUNT(*) FROM photos WHERE available=1").fetchone()[0]

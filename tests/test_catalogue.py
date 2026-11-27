@@ -155,6 +155,33 @@ class CatalogueTest(unittest.TestCase):
             self.call("album_remove",id=album,photoIds=[photo["id"]])
         self.assertEqual(self.call("albums")[0]["count"],0)
 
+    def test_existing_low_resolution_thumbnails_and_crops_are_upgraded_when_idle(self):
+        with Image.open(FIXTURE) as image:
+            image.resize((2400,2400),Image.Resampling.LANCZOS).save(self.source/"large.jpg",quality=92)
+        self.ingest()
+        data = self.base/"data"
+        thumb = next((data/"thumbs").glob("*.jpg"))
+        crops = list((data/"faces").glob("*.jpg"))
+        self.assertTrue(crops)
+        self.assertEqual(max(Image.open(thumb).size),1024)
+        # Recreate a 1.5.5 library: 560px thumbnails, 320px crops, no upgrade record.
+        with self.library.files_lock:
+            for path,edge in ((thumb,560),*((crop,320) for crop in crops)):
+                with Image.open(path) as image:
+                    image.load()
+                image.thumbnail((edge,edge))
+                image.save(path)
+            with closing(connect(self.library.database)) as db, db:
+                db.execute("DELETE FROM settings WHERE key='derivatives'")
+            self.library.derivatives.done = False
+        self.library.wake.set()
+        def edges():
+            sizes = [max(Image.open(path).size) for path in (thumb,*crops)]
+            return sizes if sizes[0]==1024 and all(edge>320 for edge in sizes[1:]) else None
+        wait_for(edges)
+        with closing(connect(self.library.database)) as db:
+            self.assertEqual(db.execute("SELECT value FROM settings WHERE key='derivatives'").fetchone()[0],"hd-1:done")
+
     def test_faces_search_dedup_dates_and_recycling(self):
         # The source and its lower-quality derivative are real, separately encoded images.
         with Image.open(FIXTURE) as image:

@@ -82,7 +82,7 @@
  .history article{border-bottom:1px solid var(--line);padding:12px 0}
  .receipt,.pages{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
  .receipt-title,.photo{background:transparent;color:var(--ink);border:0;text-align:left;padding:0}
- .receipt-title strong,.receipt-title span{display:block}.receipt-title strong{font-size:16px}.receipt-title span{color:var(--muted);margin-top:3px}
+ .receipt-title strong,.receipt-title span{display:block}.receipt-title strong{font-size:var(--fs-md)}.receipt-title span{color:var(--muted);margin-top:3px}
  .history-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:12px;padding:16px 0}
  .history-item{border:1px solid var(--line);border-radius:6px;padding:8px;display:grid;gap:6px;min-width:0}
  .photo{display:grid;gap:4px;max-width:100%}.photo img{width:100%;height:80px;object-fit:contain;background:var(--soft)}.photo span{overflow-wrap:anywhere}

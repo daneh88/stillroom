@@ -24,7 +24,7 @@
 <Modal title="Photo preview" wide close={close}>
  <div class="lightbox"><div class="light-head"><strong>{detail?.name||'Photo preview'}</strong><div class="button-row">{#if detail}<button class="soft-btn" on:click={()=>{albumPhoto=detail;albumNotice=''}}><Icon name="albums" size={16}/>Add to album</button>{#if !detail.videoId}<button class="circle-btn" title={zoom?'Fit in window':'Zoom in'} aria-label={zoom?'Fit in window':'Zoom in'} on:click={()=>zoom=!zoom}><Icon name="zoom" size={16}/></button>{/if}{/if}<button class="circle-btn" aria-label="Close preview" on:click={close}><Icon name="close" size={17}/></button></div></div>
  {#if albumNotice}<p class="album-notice" role="status"><Icon name="check" size={15}/>{albumNotice}</p>{/if}
- <div class="light-image" class:zoom>{#if detail?.videoId}{#key detail.id}<MoviePreview {detail}/>{/key}{:else if detail}<img src={media('preview',detail.id)} alt={detail.name}/>{:else}<span>{error||'Preparing preview…'}</span>{/if}</div>
+ <div class="light-image" class:zoom>{#if detail?.videoId}{#key detail.id}<MoviePreview {detail}/>{/key}{:else if detail}{#key detail.id}<img class="light-photo" src={media('preview',detail.id)} alt={detail.name}/>{/key}{:else}<span>{error||'Preparing preview…'}</span>{/if}</div>
  <div class="light-foot"><div>{#if detail}<strong>{dayLabel(detail.captured)}</strong><small>{detail.width} × {detail.height} · {formatBytes(detail.bytes)} · {detail.format.toUpperCase()}</small><code>{detail.path}</code><button class="text-btn reveal" on:click={reveal}><Icon name="folders" size={14}/>Show in Explorer</button>{#if error}<small class="form-error" role="alert">{error}</small>{/if}{/if}</div>{#if items.length>1}<div class="pager"><small>{currentIndex+1} / {items.length}</small><button class="square-btn" aria-label="Previous photo" disabled={currentIndex<=0} on:click={()=>step(-1)}><Icon name="prev"/></button><button class="square-btn" aria-label="Next photo" disabled={currentIndex+1>=items.length} on:click={()=>step(1)}><Icon name="next"/></button></div>{/if}</div></div>
  {#if detail&&detail.videoId!==detail.id}<div class="photo-people-link"><button class="text-btn" on:click={()=>editingPeople=true}><Icon name="people" size={16}/>People in photo</button></div>{/if}
  {#if detail?.tags?.length}<section class="photo-tags" aria-label="Automatic tags"><small>Automatic tags</small><div>{#each detail.tags as t(t.name)}<button class:inferred={t.inferred} title={t.inferred?'Suggested from visual clues':'Browse matching photos'} on:click={()=>browseTag(t.name)}>{t.name}{#if t.inferred}<small>suggested</small>{/if}</button>{/each}</div></section>{/if}
@@ -37,7 +37,7 @@
 <style>
  .light-image{position:relative}
  .photo-people-link{padding:5px 18px 10px}
- .album-notice{display:flex;align-items:center;gap:7px;background:#e5ecdf;color:var(--green);padding:7px 18px;margin:0}
+ .album-notice{display:flex;align-items:center;gap:7px;background:var(--tint);color:var(--accent-ink);padding:7px 18px;margin:0}
  .light-head>strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .light-head .button-row{flex:none}
 </style>

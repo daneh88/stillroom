@@ -17,7 +17,7 @@ export function saveGrid(prefs:GridPrefs){try{localStorage.setItem('stillroom.ti
 export interface GridRow {top:number; date:string; ids:number[]; heading:boolean}
 export interface Month {key:string; top:number}
 export function layout(days:DayIndex[],width:number,prefs:GridPrefs){
- const gap=6;
+ const gap=3;
  const columns=Math.max(1,Math.floor((width+gap)/({small:112,medium:184,large:250}[prefs.size]+gap)));
  const side=Math.max(1,(width-(columns-1)*gap)/columns);
  const rows:GridRow[]=[],months:Month[]=[];
@@ -25,7 +25,7 @@ export function layout(days:DayIndex[],width:number,prefs:GridPrefs){
  for(const day of days){
   const month=day.date.slice(0,7);
   if(months.at(-1)?.key!==month)months.push({key:month,top:(!prefs.grouped&&row&&row.ids.length<columns)?row.top:top});
-  if(prefs.grouped){row=undefined;rows.push({top,date:day.date,ids:[],heading:true});top+=46}
+  if(prefs.grouped){row=undefined;rows.push({top,date:day.date,ids:[],heading:true});top+=58}
   for(const id of day.ids){
    if(!row||row.ids.length===columns){row={top,date:day.date,ids:[],heading:false};rows.push(row);top+=side+gap}
    row.ids.push(id);

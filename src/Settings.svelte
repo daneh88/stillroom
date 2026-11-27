@@ -13,7 +13,7 @@
  <header class="modal-heading"><h2>Settings</h2><button class="circle-btn" aria-label="Close settings" on:click={close}><Icon name="close" size={16}/></button></header>
  <fieldset><legend>Appearance</legend><div class="setting-options">{#each themes as value}<button class="soft-btn" aria-pressed={value===theme} on:click={()=>choose(value)}>{value==='system'?'Follow Windows':value==='light'?'Light':'Dark'}</button>{/each}</div></fieldset>
  <fieldset><legend>Text inside photos</legend>
- <label><input type="checkbox" disabled={busy||!ocr} checked={ocr?.enabled??false} on:change={e=>configure(e.currentTarget.checked)}/> Index text for search</label>
+ <label class="switch-label"><input class="switch" type="checkbox" disabled={busy||!ocr} checked={ocr?.enabled??false} on:change={e=>configure(e.currentTarget.checked)}/> Index text for search</label>
  <p>Read signs, screenshots and documents locally using your Windows OCR language. New photos are indexed after import.</p>
  {#if ocr?.enabled}<small role="status">{ocr.done.toLocaleString('en-GB')} of {ocr.total.toLocaleString('en-GB')} distinct images checked{ocr.errors?' · '+ocr.errors+' unreadable':''}</small>{/if}
  {#if ocr?.problem||ocr?.errors}<p>{ocr.problem||'Some files could not be read.'}</p><button class="soft-btn" on:click={()=>configure(true)}>Retry text indexing</button>{/if}

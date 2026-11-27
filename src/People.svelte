@@ -151,11 +151,11 @@
 <style>
  .people-head{flex-wrap:wrap;gap:12px}.people-head .button-row,.group-actions{display:flex;flex-wrap:wrap;gap:8px 14px}
  .match-notice{padding:14px 18px;margin-bottom:24px;border:1px solid var(--line);border-radius:9px;background:var(--soft)}
- .notice-heading,.review-people button{display:inline-flex;align-items:center;text-align:left;color:var(--green);font:inherit}
- .notice-heading{gap:8px;border:0;background:transparent;padding:2px 0;font-size:15px}
+ .notice-heading,.review-people button{display:inline-flex;align-items:center;text-align:left;color:var(--accent-ink);font:inherit}
+ .notice-heading{gap:8px;border:0;background:transparent;padding:2px 0;font-size:var(--fs-base)}
  .notice-heading:hover strong,.review-people button:hover span{text-decoration:underline}
  .review-people{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
- .review-people button{gap:8px;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:4px 9px;font-size:13px}
+ .review-people button{gap:8px;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:4px 9px;font-size:var(--fs-body)}
  .review-people button span{overflow-wrap:anywhere}.review-people small{white-space:nowrap}
  .person-detail{flex-wrap:wrap}
  .person-detail>div:first-of-type{max-width:100%;min-width:0;overflow-wrap:anywhere}

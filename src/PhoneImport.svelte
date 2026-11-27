@@ -39,4 +39,4 @@
  {#if error}<p class="form-error" role="alert">{error}</p>{/if}
  <div class="modal-actions"><button class="soft-btn" on:click={back}>Back</button><button class="primary-btn" disabled={!ready||busy||(!session.active&&!destination.trim())} on:click={change}>{session.active?'Stop transfer':'Start transfer'}</button></div>
 </div>
-<style>.phone-url code,.phone-dest{overflow-wrap:anywhere}.phone-code{display:grid;gap:4px}.phone-code strong{font-size:26px;font-variant-numeric:tabular-nums;letter-spacing:.13em}.phone-dest{display:block;font-size:12px}</style>
+<style>.phone-url code,.phone-dest{overflow-wrap:anywhere}.phone-code{display:grid;gap:4px}.phone-code strong{font-size:26px;font-variant-numeric:tabular-nums;letter-spacing:.13em}.phone-dest{display:block;font-size:var(--fs-sm)}</style>

@@ -73,6 +73,6 @@
  .album-options button:hover{background:var(--tint)}
  .album-options button>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
  .album-options small{display:block;color:var(--muted)}
- .option-art{display:grid;place-items:center;background:#e6ebe1;color:var(--green);overflow:hidden}
+ .option-art{display:grid;place-items:center;background:var(--media);color:var(--accent-ink);overflow:hidden}
  .option-art img{width:100%;height:100%;object-fit:cover}
 </style>

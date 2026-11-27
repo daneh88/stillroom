@@ -117,6 +117,6 @@
 {/if}
 <style>
  nav button{position:relative}
- .match-badge{margin-left:auto;border-radius:20px;background:var(--green);color:#fff;padding:2px 7px;font-size:11px;font-weight:650;line-height:1.4}
+ .match-badge{margin-left:auto;border-radius:20px;background:var(--accent);color:var(--on-accent);padding:2px 7px;font-size:var(--fs-xs);font-weight:650;line-height:1.4}
  @media(max-width:800px){.match-badge{position:absolute;right:6px;top:5px;width:8px;height:8px;padding:0;overflow:hidden;font-size:0}}
 </style>

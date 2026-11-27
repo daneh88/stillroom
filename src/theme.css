@@ -1,32 +1,9 @@
-:root[data-theme=dark]{
- color-scheme:dark;--paper:#17201d;--panel:#1c2722;--soft:#24312a;--ink:#edf2e9;--muted:#adbcaf;--green:#a2d9b4;--line:#415047;--tint:#30473a;--red:#ffaf98;
- scrollbar-color:#56675b var(--paper);
-}
-:root[data-theme=dark] :is(.wordmark,.welcome h2,.album-welcome-copy h2,nav button,.soft-btn,.album-person,.choice,.album-detail-tools p,.unknown-main){color:var(--ink)}
-:root[data-theme=dark] :is(.nav-label,nav button svg,.album-welcome-copy p,.welcome-copy p,.folder-info>svg,.search-box,.inline-find){color:var(--muted)}
-:root[data-theme=dark] :is(.search-box,.inline-find,.welcome,.album-welcome,.import-choices button,.match-card,.unknown-card,.folder-card,.compare-card,.tag-card,.album-person,.album-card,.tag-choices,.tile-img,.folder-cover,.empty-small,.file-decision,.match-notice,.photo-tags button,.photo-tags button.inferred,.form-field input,.form-field select,dialog input:not([type=checkbox]):not([type=radio]),dialog select,.review-people button,.notice-heading,.option-art){
- background:var(--panel);color:var(--ink);border-color:var(--line);
-}
-:root[data-theme=dark] :is(nav button:hover,.library-button:hover,nav button.current,.soft-btn:hover:enabled,.album-person.included,.import-choices button.selected,.activity-state,.disk-icon,.empty-icon,.pill,.section-label span,.face-review summary span,.job-bar,.album-notice,.notice,.tabs span,.album-cover.empty-cover,.name-suggestions button:hover,.compare-card.chosen){
- background:var(--tint);color:var(--ink);border-color:var(--line)
-}
-:root[data-theme=dark] :is(.primary-btn,.match-badge){background:#426d55;border-color:#547d65;color:#fff}
-:root[data-theme=dark] .primary-btn:hover:enabled{background:#527d63}
-:root[data-theme=dark] nav button.current svg{color:var(--green)}
-:root[data-theme=dark] :is(.error-bar,.form-error,.match-error,.remove-confirm){background:#412e29;color:#ffc4ad;border-color:#7e5c50}
-:root[data-theme=dark] :is(dialog,.soft-btn,.search-box kbd){border-color:var(--line)}
-:root[data-theme=dark] dialog::backdrop{background:#07100b99}
-:root[data-theme=dark] :is(input,select,textarea){accent-color:#92cfa9}
-:root[data-theme=dark] :is(.folder-info,.face-review,.source-list,.compare-card>img){background:var(--panel)}
-:root[data-theme=dark] summary{color:var(--ink)}
-:root[data-theme=dark] .tabs button:not(.active){color:var(--muted)}
-:root[data-theme=dark] :is(.selected .radio,.chosen .choice i,.selection-tick.yes,.album-picker-scroll [aria-pressed=true] .tile-choice){color:#17201d}
-:root[data-theme=dark] input::placeholder{color:#a2afa5}
+/* Dark mode is defined entirely by the token values in tokens.css. */
 .settings-launch{margin-left:auto;flex:none}.utility .search-box{margin-right:auto}
 .settings-form{display:grid;gap:20px}.settings-form fieldset{margin:0;border:0;padding:0;min-width:0}
 .settings-form legend{font-weight:650;margin-bottom:8px}.settings-form .modal-heading{margin:0}
-.setting-options{display:flex;flex-wrap:wrap;gap:5px}.setting-options button[aria-pressed=true]{border-color:var(--green);background:var(--tint);color:var(--ink)}
-.settings-form p{margin:5px 0 10px;color:var(--muted)}.settings-form input[type=checkbox]{accent-color:var(--green)}
-.transfer-tabs{display:flex;gap:8px;margin-bottom:14px}.transfer-tabs button[aria-pressed=true]{color:var(--green);border-color:var(--green)}
-.transfer-path{overflow-wrap:anywhere;user-select:text}.storage-result{padding:10px 12px;background:var(--tint);border-radius:6px;overflow-wrap:anywhere}
+.setting-options{display:flex;flex-wrap:wrap;gap:5px}.setting-options button[aria-pressed=true]{border-color:var(--accent-line);background:var(--tint);color:var(--ink)}
+.settings-form p{margin:5px 0 10px;color:var(--muted)}
+.transfer-tabs{display:flex;gap:8px;margin-bottom:14px}.transfer-tabs button[aria-pressed=true]{color:var(--accent-ink);border-color:var(--accent-line);background:var(--tint)}
+.transfer-path{overflow-wrap:anywhere;user-select:text}.storage-result{padding:10px 12px;background:var(--tint);border-radius:var(--r-sm);overflow-wrap:anywhere}
 .transfer-form{display:grid;gap:12px}.transfer-form .form-field{margin-top:0}

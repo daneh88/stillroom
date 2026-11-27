@@ -92,12 +92,12 @@
 <style>
  .face-choices{display:flex;flex-wrap:wrap;gap:8px}
  .face-choices button{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:6px;padding:5px 10px 5px 5px}
- .face-choices button.selected{outline:2px solid var(--green)}
+ .face-choices button.selected{outline:2px solid var(--accent)}
  .face-choices img{width:38px;height:38px;border-radius:4px;object-fit:cover}
  .add-face,.choose-name{margin-top:14px}.choose-name{display:grid;gap:12px}
  .confirm-example{margin:14px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
  .box-stage{text-align:center}.box-photo{display:inline-block;max-width:100%;position:relative;padding:0;border:0;cursor:crosshair;line-height:0}
  .box-photo img{display:block;max-width:100%;max-height:30vh;pointer-events:none}
- .box-photo span{position:absolute;border:2px solid white;box-shadow:0 0 0 2px #214539;pointer-events:none}
- .size{display:flex;align-items:center;gap:12px;font-size:13px;margin:12px 0}
+ .box-photo span{position:absolute;border:2px solid var(--raised);box-shadow:0 0 0 2px #214539;pointer-events:none}
+ .size{display:flex;align-items:center;gap:12px;font-size:var(--fs-body);margin:12px 0}
 </style>

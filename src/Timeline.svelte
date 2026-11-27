@@ -4,6 +4,7 @@
  import {emptyRule,layout,monthLabel,readGrid,rowAt,ruleCount,saveGrid,type GridPrefs,type GridRow,type TimelineIndex,type TimelineRule} from './timeline';
  import Icon from './Icon.svelte';
  import Modal from './Modal.svelte';
+ import Segmented from './Segmented.svelte';
  import TimelineFilters from './TimelineFilters.svelte';
 
  export let query='',order:'oldest'|'newest'='newest',revision=0,emptyTitle='No photos found',emptyText='';
@@ -108,12 +109,14 @@
   try{await call('set_stack_pick',{photoIds:[id]});stack=[];notice='Stack cover updated.'}
   catch(e){warn(e)}finally{editing=false}
  }
+ // Thumbnails fade in once decoded instead of popping in.
+ function loaded(event:Event){(event.currentTarget as HTMLImageElement).classList.add('loaded')}
  onMount(()=>{measure()});
  onDestroy(()=>{alive=false;serial++;clearTimeout(timer);cancelAnimationFrame(frame)});
 </script>
 <svelte:window on:scroll={measure} on:resize={measure}/>
 <div class="timeline-tools">
- <label class="collection"><select aria-label="Timeline collection" bind:value={collection}><option value="library">All photos</option><option value="favourites">Favourites</option><option value="archive">Archive</option></select></label>
+ <Segmented label="Timeline collection" value={collection} change={v=>collection=v as typeof collection} options={[{value:'library',label:'All photos'},{value:'favourites',label:'Favourites'},{value:'archive',label:'Archive'}]}/>
  <div class="tool-actions">
   <button class="soft-btn" on:click={()=>{filters=true;display=false}}><Icon name="search" size={15}/>Filters{ruleCount(rule)?' · '+ruleCount(rule):''}</button>
   <button class="soft-btn" aria-expanded={display} on:click={()=>display=!display}><Icon name="timeline" size={16}/>Layout</button>
@@ -122,9 +125,9 @@
 </div>
 {#if display}
  <section class="layout-settings" aria-label="Timeline layout">
-  <label>Grid size <select aria-label="Grid size" value={prefs.size} on:change={e=>setPrefs({size:e.currentTarget.value as GridPrefs['size']})}><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
-  <label>Layout <select aria-label="Grid layout" value={prefs.grouped?'days':'flow'} on:change={e=>setPrefs({grouped:e.currentTarget.value==='days'})}><option value="flow">Continuous</option><option value="days">Group by day</option></select></label>
-  <label><input type="checkbox" checked={prefs.stacks} on:change={e=>setPrefs({stacks:e.currentTarget.checked})}/> Stack similar shots</label>
+  <div class="setting"><span>Grid size</span><Segmented label="Grid size" value={prefs.size} change={v=>setPrefs({size:v as GridPrefs['size']})} options={[{value:'small',label:'Small'},{value:'medium',label:'Medium'},{value:'large',label:'Large'}]}/></div>
+  <div class="setting"><span>Layout</span><Segmented label="Grid layout" value={prefs.grouped?'days':'flow'} change={v=>setPrefs({grouped:v==='days'})} options={[{value:'flow',label:'Continuous'},{value:'days',label:'Group by day'}]}/></div>
+  <label class="switch-label"><input class="switch" type="checkbox" checked={prefs.stacks} on:change={e=>setPrefs({stacks:e.currentTarget.checked})}/> Stack similar shots</label>
  </section>
 {/if}
 {#if selecting}
@@ -156,9 +159,9 @@
      {#each row.ids as id (id)}
       {@const p=cache.get(id)}
       <div class="timeline-cell" class:chosen={selecting&&selected.has(id)}>
-       {#if p}
+       {#if !p}<span class="skeleton" aria-hidden="true"></span>{:else}
         <button class="photo-tile" data-timeline-photo={id} title={p.name} aria-label={(selecting?'Select ':'Open ')+p.name} aria-pressed={selecting?selected.has(id):undefined} on:click={()=>open(p)}>
-         <img src={media('thumb',id)} alt={p.name} decoding="async"/>
+         <img src={media('thumb',id)} alt={p.name} decoding="async" on:load={loaded} on:error={loaded}/>
          {#if index.stacks[id]}<span class="tile-badge"><Icon name="duplicates" size={13}/>{index.stacks[id].length} shots</span>
          {:else if /^(mp4|mov|m4v|webm)$/i.test(p.format)}<span class="tile-badge"><Icon name="play" size={13}/>Video</span>{/if}
         </button>
@@ -193,27 +196,33 @@
 <style>
  .timeline-tools,.tool-actions,.layout-settings,.selection-bar,.date-rail{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
  .timeline-tools{justify-content:space-between;gap:12px;margin-bottom:12px}
- select{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
- .collection select{font-size:14px;font-weight:650;min-height:36px}.soft-btn[aria-pressed=true]{background:var(--tint)}
- .layout-settings,.selection-bar{padding:10px 12px;background:var(--soft);border:1px solid var(--line);border-radius:7px;margin-bottom:12px;gap:10px 18px}
- .layout-settings label{display:flex;align-items:center;gap:6px}.layout-settings input{accent-color:var(--green)}
+ .layout-settings,.selection-bar{padding:12px 14px;background:var(--raised);border:1px solid var(--line);box-shadow:var(--shadow-2);margin-bottom:14px;gap:12px 22px;animation:drop var(--t-med) var(--ease-out)}
+ @keyframes drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+ .layout-settings .setting{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:var(--fs-body)}
+ .layout-settings .switch-label{color:var(--ink-2);font-size:var(--fs-body)}
  .selection-bar strong{margin-right:auto}.selection-bar .soft-btn{min-height:30px;padding:4px 8px}
- .timeline-notice{color:var(--green);margin:6px 0;font-size:13px}
- .date-rail{position:sticky;top:0;z-index:2;background:var(--paper);color:var(--muted);padding:8px 0;margin:4px 0 8px;flex-wrap:nowrap}
- .date-rail select{font-size:13px;border:0;background:var(--soft);max-width:48%}
- .date-rail input{flex:1;min-width:40px;accent-color:var(--green);cursor:pointer}
+ .timeline-notice{color:var(--accent-ink);margin:6px 0;font-size:var(--fs-body)}
+ .date-rail{position:sticky;top:0;z-index:3;background:var(--translucent);backdrop-filter:saturate(1.4) blur(14px);color:var(--muted);padding:10px 0;margin:4px 0 10px;flex-wrap:nowrap;gap:12px}
+ .date-rail select{max-width:48%;min-height:32px;padding-top:5px;padding-bottom:5px;font-weight:600}
+ .date-rail input{flex:1;min-width:40px}
  .timeline-grid{position:relative;overflow-anchor:none}
- .timeline-row,.day-title{position:absolute;left:0;right:0}.day-title{font-family:inherit;font-size:18px;letter-spacing:-.02em;padding-top:10px}
- .timeline-row{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:6px}
- .timeline-cell{height:100%;overflow:hidden;position:relative;background:var(--panel);border-radius:5px}
- .timeline-cell .photo-tile{width:100%;height:100%;max-width:none}.photo-tile img{height:100%;width:100%;object-fit:cover;display:block}
+ .timeline-row,.day-title{position:absolute;left:0;right:0}
+ .day-title{font:620 var(--fs-lg)/1.2 var(--sans);letter-spacing:-.018em;color:var(--ink);padding-top:18px}
+ .timeline-row{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:3px}
+ .timeline-cell{height:100%;overflow:hidden;position:relative;background:var(--media);border-radius:var(--r-xs)}
+ .timeline-cell .photo-tile{width:100%;height:100%;max-width:none}
+ .photo-tile img{height:100%;width:100%;object-fit:cover;display:block;opacity:0;transition:opacity var(--t-slow) var(--ease),filter var(--t-med) var(--ease)}
+ .photo-tile img:global(.loaded){opacity:1}
+ .timeline-cell::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(0,0,0,.28),transparent 32%);opacity:0;transition:opacity var(--t-med) var(--ease)}
+ .timeline-cell:hover::after,.timeline-cell:focus-within::after{opacity:1}
  .photo-tile:focus-visible{outline-offset:-3px}
- .tile-badge,.star,.selection-tick{position:absolute;color:white;display:inline-flex;align-items:center;justify-content:center;background:#17231bd9}
- .tile-badge{left:6px;bottom:6px;padding:3px 7px;border-radius:5px;gap:4px;font-size:11px}
- .star,.selection-tick{width:30px;height:30px;right:6px;top:6px;border:0;border-radius:50%;font-size:20px}
+ .tile-badge,.star,.selection-tick{position:absolute;z-index:1;color:#fff;display:inline-flex;align-items:center;justify-content:center;background:rgba(14,20,17,.62);backdrop-filter:blur(8px)}
+ .tile-badge{left:7px;bottom:7px;padding:3px 8px;border-radius:var(--r-pill);gap:4px;font-size:var(--fs-xs);font-weight:600}
+ .star,.selection-tick{width:30px;height:30px;right:7px;top:7px;border:0;border-radius:50%;font-size:18px;transition:opacity var(--t-fast) var(--ease),transform var(--t-fast) var(--ease)}
+ .star:hover{transform:scale(1.1)}.star.starred{color:#ffd36b}
  .star:not(.starred){opacity:0}.timeline-cell:hover .star,.timeline-cell:focus-within .star{opacity:1}
- .selection-tick{pointer-events:none;border:1px solid white;width:24px;height:24px}.selection-tick.yes{background:var(--green)}
- .chosen{outline:3px solid var(--green);outline-offset:-3px}.chosen img{padding:4px;border-radius:6px}
+ .selection-tick{pointer-events:none;border:1.5px solid rgba(255,255,255,.92);width:24px;height:24px}.selection-tick.yes{background:var(--accent)}
+ .chosen{box-shadow:inset 0 0 0 3px var(--accent-line)}.chosen img{transform:scale(.9);border-radius:var(--r-sm)}
  .stack-photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:13px;max-height:60vh;overflow:auto;margin-top:12px}
  .stack-photos>div{min-width:0}.stack-photos small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.stack-preview{display:block;width:100%;padding:0;border:0;background:none}
  .stack-preview img{width:100%;height:100px;object-fit:cover;border-radius:5px}

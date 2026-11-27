@@ -249,10 +249,10 @@
  .support-examples button{border:1px solid var(--line);padding:0;background:var(--soft);border-radius:5px;cursor:zoom-in}
  .support-examples img{display:block;width:44px;height:44px;object-fit:cover;border-radius:4px}
  .match-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(202px,100%),1fr));gap:18px}
- .match-card{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:9px;background:#fff}
+ .match-card{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:9px;background:var(--raised)}
  .match-picture{width:100%;height:clamp(130px,17vh,190px);position:relative;display:grid;place-items:center;background:var(--panel);border:0;padding:9px;cursor:zoom-in}
  .match-picture img{height:100%;max-width:100%;min-height:0;aspect-ratio:1;object-fit:contain;border-radius:4px}
- .match-picture span{position:absolute;right:8px;bottom:8px;display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:var(--paper);color:var(--green);box-shadow:0 1px 3px #24352624}
+ .match-picture span{position:absolute;right:8px;bottom:8px;display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:var(--paper);color:var(--accent-ink);box-shadow:0 1px 3px #24352624}
  .match-picture:focus-visible{outline-offset:-3px}
  .match-card-body{padding:13px}
  .match-card-body>strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -262,8 +262,8 @@
  .secondary-actions{display:flex;flex-wrap:wrap;gap:0 12px;margin-top:3px}
  .secondary-actions button{min-height:32px;padding:4px 0;color:var(--muted)}
  .match-status:empty{margin:0;padding:0}
- .match-status:not(:empty){margin:0 0 16px;color:var(--green);font-size:13px}
+ .match-status:not(:empty){margin:0 0 16px;color:var(--accent-ink);font-size:var(--fs-body)}
  .match-status button{margin-left:8px;text-decoration:underline}
- .match-empty{margin-top:18px}.match-empty :global(svg){color:var(--green)}
- .match-error{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 12px;border-radius:6px;background:#f7eae1;color:#773e2e}
+ .match-empty{margin-top:18px}.match-empty :global(svg){color:var(--accent-ink)}
+ .match-error{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 12px;border-radius:6px;background:var(--danger-bg);color:var(--danger-ink)}
 </style>

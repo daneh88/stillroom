@@ -231,6 +231,27 @@ async fn reveal_photo(state: State<'_, Arc<Backend>>, id: u64) -> Result<(), Str
     .await
     .map_err(|e| e.to_string())?
 }
+/// Applies the Windows 11 Mica backdrop in the app's light or dark theme.
+/// Returns "mica" when the material is active, otherwise an empty string so
+/// the page keeps its opaque background (Windows 10).
+#[tauri::command]
+fn window_material(window: tauri::WebviewWindow, dark: bool) -> String {
+    #[cfg(windows)]
+    {
+        use tauri::window::{Effect, EffectsBuilder};
+        if windows_version::OsVersion::current().build >= 22000 {
+            let effect = if dark { Effect::MicaDark } else { Effect::MicaLight };
+            if window
+                .set_effects(EffectsBuilder::new().effect(effect).build())
+                .is_ok()
+            {
+                return "mica".into();
+            }
+        }
+    }
+    let _ = (window, dark);
+    String::new()
+}
 fn media_path(raw: &str) -> Option<(&'static str, u64)> {
     let clean = raw
         .trim_start_matches('/')
@@ -327,7 +348,7 @@ fn main() {
                 responder.respond(reply);
             });
         })
-        .invoke_handler(tauri::generate_handler![api, pick_folder, reveal_photo]);
+        .invoke_handler(tauri::generate_handler![api, pick_folder, reveal_photo, window_material]);
     builder
         .run(context)
         .expect("Stillroom could not initialise its desktop window");

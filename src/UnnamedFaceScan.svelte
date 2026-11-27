@@ -103,7 +103,7 @@
  .scan-tabs{flex-wrap:wrap}
  .scan-people{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:12px}
  .scan-people button{border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:10px;display:flex;align-items:center;gap:10px;text-align:left;min-width:0;color:var(--ink)}
- .scan-people button:hover{border-color:var(--green)}
+ .scan-people button:hover{border-color:var(--accent)}
  .scan-people button>span{flex:1;min-width:0}
  .scan-people strong,.scan-people small{display:block;overflow-wrap:anywhere}
  .scan-people img{width:46px;height:46px;object-fit:cover;border-radius:6px}

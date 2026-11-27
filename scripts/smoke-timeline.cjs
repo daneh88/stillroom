@@ -19,10 +19,17 @@ async function main(){
   const elem=selector=>'document.querySelector('+quote(selector)+')';
   const range='input[aria-label="Timeline date"]';
   const month='select[aria-label="Jump to month"]';
-  const collection='select[aria-label="Timeline collection"]';
+  const collection='[aria-label="Timeline collection"]';
   const choose=async(selector,value,event='change')=>{
     await app.ready(elem(selector));
     await app.evaluate('(()=>{const e='+elem(selector)+';e.value='+quote(value)+';e.dispatchEvent(new Event('+quote(event)+',{bubbles:true}))})()');
+  };
+  // Segmented controls: press the option and wait until it reports itself checked.
+  const segment=async(group,value)=>{
+    const option=group+' [role=radio][data-value='+quote(value)+']';
+    await app.ready(elem(option));
+    await app.evaluate(elem(option)+'.click()');
+    await app.ready(elem(option)+'.getAttribute("aria-checked")==="true"');
   };
   const firstPhoto=()=>app.evaluate(elem('.photo-tile')+'.title');
   const onePhoto=()=>app.ready('document.querySelectorAll(".photo-tile").length===1');
@@ -40,8 +47,8 @@ async function main(){
     pass('Continuous scroll updates the date rail. The End key seeks to January 1990 across 1,400 photos with fewer than 150 tiles mounted.');
     await app.evaluate('window.scrollTo(0,0)');
     await app.button('Layout');
-    await choose('[aria-label="Grid size"]','small');
-    await choose('[aria-label="Grid layout"]','days');
+    await segment('[aria-label="Grid size"]','small');
+    await segment('[aria-label="Grid layout"]','days');
     await app.ready(elem('[data-timeline-grid="small"] .day-title'));
     await app.shot(path.join(output,'day-grid.png'),'.photo-tile img');
     await app.click('[aria-label="Settings"]');await app.button('Dark');await app.click('[aria-label="Close settings"]');await notBusy();
@@ -55,21 +62,21 @@ async function main(){
     await app.click('[aria-label="Settings"]');await app.button('Light');await app.click('[aria-label="Close settings"]');await notBusy();
     await app.ready('document.documentElement.dataset.theme==="light"');
     await app.button('Layout');
-    await choose('[aria-label="Grid size"]','large');
-    await choose('[aria-label="Grid layout"]','flow');
+    await segment('[aria-label="Grid size"]','large');
+    await segment('[aria-label="Grid layout"]','flow');
     await app.button('Layout');
     await app.ready(elem('[data-timeline-grid="large"] .photo-tile'));
     pass('Dark appearance and small day groups persisted through restart, then switched back to light appearance and the large continuous grid.');
     const favourite=await firstPhoto();
     await app.click('[aria-label='+quote('Favourite '+favourite)+']');
-    await choose(collection,'favourites');
+    await segment(collection,'favourites');
     await onePhoto();assert.equal(await firstPhoto(),favourite);
-    await app.button('Select');await app.click('.photo-tile');await app.button('Archive');
-    await choose(collection,'archive');await onePhoto();
+    await app.button('Select');await app.click('.photo-tile');await app.click('.selection-bar button','Archive');
+    await segment(collection,'archive');await onePhoto();
     await app.button('Select');await app.click('.photo-tile');await app.button('Unarchive');
     await app.ready('document.querySelector(".empty-small h2")?.textContent==="Your archive is empty"');
     pass('A starred original appeared in Favourites, moved to Archive and returned to the timeline.');
-    await choose(collection,'library');await app.button('Filters');
+    await segment(collection,'library');await app.button('Filters');
     for(const person of ['River','Alex','Beach'])await app.click('dialog .filter-choices label',person);
     await choose('dialog .mode-label select','all');
     await choose('dialog .date-pair input:first-of-type','2024-07-01','input');

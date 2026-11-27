@@ -16,7 +16,7 @@
 </script>
 <div class="segmented" role="radiogroup" aria-label={label} bind:this={group}>
  {#each options as option,i (option.value)}
-  <button type="button" role="radio" aria-checked={value===option.value} tabindex={value===option.value?0:-1}
+  <button type="button" role="radio" data-value={option.value} aria-checked={value===option.value} tabindex={value===option.value?0:-1}
    on:click={()=>change(option.value)} on:keydown={e=>key(e,i)}>{option.label}</button>
  {/each}
 </div>

@@ -1,8 +1,12 @@
 * text=auto eol=lf
 *.onnx binary
+*.npy binary
 *.png binary
 *.jpg binary
 *.webp binary
 *.ico binary
 *.ttf binary
 brand/licences/*.txt -whitespace
+engine/models/*LICENSE.txt -whitespace
+# Keep the released model manifest byte-for-byte identical on all platforms.
+engine/models/tinyclip-labels.json -text -whitespace

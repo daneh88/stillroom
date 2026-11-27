@@ -1,39 +1,62 @@
 <script lang="ts">
  import {onMount} from 'svelte';
+ import {listen,type UnlistenFn} from '@tauri-apps/api/event';
+ import Tags from './Tags.svelte';
  import {call,explain,num,countLabel,type View,type Photo,type Library,type Root} from './api';
  import Icon from './Icon.svelte';import Gallery from './Gallery.svelte';import Import from './Import.svelte';import People from './People.svelte';import Folders from './Folders.svelte';import Duplicates from './Duplicates.svelte';import Lightbox from './Lightbox.svelte';import Modal from './Modal.svelte';
- const views:View[]=['timeline','people','folders','duplicates'];
+ const views:View[]=['timeline','people','tags','folders','duplicates'];
  const title=(v:string)=>v.charAt(0).toUpperCase()+v.slice(1);
- let view:View='timeline',library:Library|undefined,error='',query='',revision=0,order:'newest'|'oldest'='newest',showImport=false,showLibrary=false,search:HTMLInputElement,preview=0,items:Photo[]=[],starting=true,jobBusy=false,lastSignature='',refreshing=false,poll:ReturnType<typeof setTimeout>,alive=true;
+ let view:View='timeline',library:Library|undefined,error='',query='',selectedTag='',order:'newest'|'oldest'='newest',showImport=false,showLibrary=false,search:HTMLInputElement,preview=0,items:Photo[]=[],starting=true,jobBusy=false,refreshing=false,alive=true;
+ const dataDomains=['photos','people','tags','folders','duplicates'] as const;
+ type Domain=typeof dataDomains[number];
+ let revisions:Record<Domain,number>={photos:0,people:0,tags:0,folders:0,duplicates:0};
+ const dirty=new Set<string>();
+ let eventTimer:ReturnType<typeof setTimeout>|undefined;
  let removing:Root|undefined,sourceError='',sourceBusy=false;
  $: job=library?.job;
  $: running=job?.state==='running';
  $: paused=job?.state==='paused';
  $: sourceCount=library?.roots.length||0;
  function warn(e:unknown){error=explain(e)}
- async function status(force=false){
-  if(refreshing){if(force)revision++;return}refreshing=true;
-  try{const next=await call<Library>('status');if(!alive)return;
-   const signature=[next.total,next.people,next.exact,next.similar,next.roots.length,next.job.state,next.job.phase].join('|');
-   library=next;if(force||lastSignature!==signature)revision++;lastSignature=signature;
-  }catch(e){if(alive&&!library)warn(e)}finally{if(alive){starting=false;refreshing=false;clearTimeout(poll);poll=setTimeout(status,library?.job.state==='running'?1000:4500)}}
+ function requestChange(domains:readonly string[]){
+  if(!alive)return;
+  domains.forEach(d=>dirty.add(d));dirty.add('status');
+  if(!refreshing&&eventTimer===undefined)eventTimer=setTimeout(flushChanges,50);
  }
- function changed(){revision++;status(true)}
+ async function flushChanges(){
+  eventTimer=undefined;if(refreshing||!alive)return;
+  const batch=new Set(dirty);dirty.clear();refreshing=true;
+  try{const next=await call<Library>('status');if(!alive)return;
+   library=next;
+   for(const key of dataDomains)if(batch.has(key))revisions[key]++;
+  }catch(e){if(alive)warn(e)}finally{
+   refreshing=false;if(alive){starting=false;if(dirty.size)requestChange([])}
+  }
+ }
+ function status(force=false){requestChange(force?dataDomains:[])}
  function openImport(){showLibrary=false;showImport=true}
- function imported(){showImport=false;query='';go('timeline');changed()}
+ function imported(){showImport=false;query='';go('timeline')}
  function inspect(id:number,photos:Photo[]=[]){preview=id;items=photos}
  function fromHash(){const v=location.hash.slice(1) as View;view=views.includes(v)?v:'timeline'}
- function go(v:View){if(v!==view||query){query='';view=v;location.hash=v}window.scrollTo(0,0)}
+ function go(v:View){selectedTag='';if(v!==view||query){query='';view=v;location.hash=v}window.scrollTo(0,0)}
+ function browseTag(tag:string){preview=0;go('tags');selectedTag=tag}
  function searchTyping(){if(query&&view!=='timeline'){view='timeline';location.hash='timeline'}}
- async function jobAction(method:string){if(jobBusy)return;jobBusy=true;try{await call(method);changed()}catch(e){warn(e)}finally{jobBusy=false}}
+ async function jobAction(method:string){if(jobBusy)return;jobBusy=true;try{await call(method)}catch(e){warn(e)}finally{jobBusy=false}}
  function libraryPanel(){removing=undefined;sourceError='';showLibrary=true}
  async function removeSource(){
   if(sourceBusy||!removing)return;sourceBusy=true;sourceError='';
-  try{await call('remove_root',{id:removing.id});removing=undefined;changed()}
+  try{await call('remove_root',{id:removing.id});removing=undefined}
   catch(e){sourceError=explain(e)}finally{sourceBusy=false}
  }
  function shortcut(e:KeyboardEvent){if(document.querySelector('dialog[open]'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search.focus();search.select()}else if(e.key==='Escape'&&query){query='';search.blur()}}
- onMount(()=>{fromHash();status();return()=>{alive=false;clearTimeout(poll)}});
+ onMount(()=>{
+  fromHash();let unlisten:UnlistenFn|undefined;
+  listen<{revision:number;domains:string[]}>('library-changed',e=>requestChange(e.payload?.domains||dataDomains))
+   .then(stop=>{if(alive)unlisten=stop;else stop()})
+   .catch(e=>{if(alive)warn(e)})
+   .finally(()=>{if(alive)status()});
+  return()=>{alive=false;clearTimeout(eventTimer);unlisten?.()};
+ });
 </script>
 <svelte:window on:keydown={shortcut} on:hashchange={fromHash}/>
 <svelte:head><title>{title(view)} · Stillroom</title></svelte:head>
@@ -53,14 +76,15 @@
   {#if !library.total&&!sourceCount&&!query}
    <section class="welcome"><div class="welcome-copy"><h2>Bring your photos<br/>into Stillroom.</h2><p>Choose a folder on your PC to start your timeline. Keep your files where they are, or organise copies by date.</p><button class="primary-btn" on:click={openImport}><Icon name="folders" size={16}/>Choose a folder</button></div>
    <div class="prints" aria-hidden="true"><div class="print back"><img src="/welcome/fern.webp" alt=""/></div><div class="print middle"><img src="/welcome/sailing.webp" alt=""/></div><div class="print front"><img src="/welcome/coast.webp" alt=""/></div></div></section>
-  {:else}<Gallery {query} {order} {revision} {inspect} {warn} emptyTitle={query?'No matching photos':running?'Indexing your photos':'No photos found'} emptyText={query?'Try a filename, folder path or person’s name.':running?'Photos appear as the scan progresses.':'Add a folder containing supported images, or rescan your sources.'}/>{/if}
- {:else if view==='people'}<People {revision} {inspect} {warn} {changed}/>
- {:else if view==='folders'}<Folders {revision} roots={library.roots} {inspect} {warn} add={openImport}/>
- {:else}<Duplicates {revision} exact={library.exact} similar={library.similar} {warn} {changed}/>{/if}
+  {:else}<Gallery {query} {order} revision={revisions.photos+(query?revisions.tags+revisions.people:0)} {inspect} {warn} emptyTitle={query?'No matching photos':running?'Indexing your photos':'No photos found'} emptyText={query?'Try a filename, folder path, tag or person’s name.':running?'Photos appear as the scan progresses.':'Add a folder containing supported images, or rescan your sources.'}/>{/if}
+ {:else if view==='people'}<People revision={revisions.people+revisions.photos} {inspect} {warn}/>
+ {:else if view==='tags'}<Tags bind:selected={selectedTag} revision={revisions.tags+revisions.photos} {inspect} {warn}/>
+ {:else if view==='folders'}<Folders revision={revisions.folders+revisions.photos} roots={library.roots} {inspect} {warn} add={openImport}/>
+ {:else}<Duplicates revision={revisions.duplicates} exact={library.exact} similar={library.similar} {warn}/>{/if}
  </main></div>
 </div>
 {#if showImport}<Import close={()=>showImport=false} complete={imported}/>{/if}
-{#if preview}<Lightbox id={preview} {items} close={()=>preview=0}/>{/if}
+{#if preview}<Lightbox id={preview} {items} revision={revisions.photos+revisions.tags} {browseTag} close={()=>preview=0}/>{/if}
 {#if showLibrary}
  <Modal title="Library activity" close={()=>showLibrary=false}><div class="modal-body"><header class="modal-heading"><h2>Library activity</h2><button class="circle-btn" aria-label="Close" on:click={()=>showLibrary=false}><Icon name="close" size={17}/></button></header>
  {#if library&&job}<div class="activity-state"><span class="disk-icon"><Icon name="drive"/></span><div><strong>{paused?'Scan paused':running?job.phase:job.state==='error'?'Scan interrupted':'Library ready'}</strong><small>{countLabel(library.total,'photo')} in your catalogue</small></div></div>

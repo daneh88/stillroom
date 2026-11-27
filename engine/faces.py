@@ -2,6 +2,9 @@
 
 import hashlib
 import os
+import shutil
+import unicodedata
+from uuid import uuid4
 from pathlib import Path
 from threading import Lock
 
@@ -34,6 +37,7 @@ def init_schema(db):
         "CREATE INDEX IF NOT EXISTS faces_person_id ON faces(person_id, id)",
         "CREATE TABLE IF NOT EXISTS face_scans (photo_id INTEGER PRIMARY KEY "
         "REFERENCES photos(id) ON DELETE CASCADE, content_hash TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS face_scans_hash ON face_scans(content_hash,photo_id)",
     )
     for statement in statements:
         db.execute(statement)
@@ -122,27 +126,40 @@ class FaceEngine:
         )
         self.recogniser = cv2.FaceRecognizerSF.create(str(self.models_dir / RECOGNISER), "")
 
-    def _detect(self, image):
+    def _locate(self, bgr, longest_edge):
         import cv2
 
-        self._load_models()
-        if min(image.size) < 12:
-            return []
-        bgr = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2BGR)
         height, width = bgr.shape[:2]
-        scale = min(1.0, 1280 / max(height, width))
+        scale = min(1.0, longest_edge / max(height, width))
         size = (max(1, round(width * scale)), max(1, round(height * scale)))
         preview = cv2.resize(bgr, size, interpolation=cv2.INTER_AREA) if scale < 1 else bgr
         self.detector.setInputSize(size)
         _, detections = self.detector.detect(preview)
         if detections is None:
             return []
+        detections[:,0:14:2] *= width / size[0]
+        detections[:,1:14:2] *= height / size[1]
+        return list(detections)
+
+    def _detect(self, image):
+        import cv2
+
+        self._load_models()
+        if min(image.size) < 12:
+            return []
+        pixels = np.asarray(image if image.mode=="RGB" else image.convert("RGB"))
+        bgr = cv2.cvtColor(pixels,cv2.COLOR_RGB2BGR)
+        height,width = bgr.shape[:2]
+        detections = self._locate(bgr,1280)
+        # YuNet detects faces within a limited pixel-size range. A smaller view
+        # recovers large foreground faces; the original pass retains distant faces.
+        if max(width,height)>=768:
+            overview = self._locate(bgr,448)
+            for face in overview:
+                if not any(_overlap(face[:4],old[:4])>0.4 for old in detections):
+                    detections.append(face)
         result = []
         for face in detections:
-            # Project all coordinates, including the five landmarks, onto the source.
-            face = face.copy()
-            face[0:14:2] *= width / size[0]
-            face[1:14:2] *= height / size[1]
             x, y, w, h = map(float, face[:4])
             if min(w, h) < 12:
                 continue
@@ -162,6 +179,40 @@ class FaceEngine:
         crop = image.crop((left, top, left + side, top + side)).convert("RGB")
         crop.thumbnail((320, 320), Image.Resampling.LANCZOS)
         atomic_jpeg(crop, self.crop_dir / f"{face_id}.jpg", quality=88)
+
+    def copy_cached(self, db, photo_id, content_hash):
+        """Reuse an exact copy's detections and crop files without decoding either image."""
+        previous = db.execute("SELECT content_hash FROM face_scans WHERE photo_id=?", (photo_id,)).fetchone()
+        if previous and previous[0] == content_hash:
+            return True
+        if db.execute("SELECT 1 FROM faces WHERE photo_id=? LIMIT 1", (photo_id,)).fetchone():
+            # Reconcile existing ids and manually separated groups through process().
+            return False
+        peer = db.execute("SELECT photo_id FROM face_scans WHERE content_hash=? AND photo_id<>? "
+                          "ORDER BY photo_id LIMIT 1", (content_hash,photo_id)).fetchone()
+        if not peer:
+            return False
+        rows = db.execute("SELECT id,person_id,embedding,x,y,w,h FROM faces WHERE photo_id=? ORDER BY id",
+                          (peer[0],)).fetchall()
+        if any(not (self.crop_dir / f"{row[0]}.jpg").is_file() for row in rows):
+            return False
+        for row in rows:
+            face_id = db.execute("INSERT INTO faces(photo_id,person_id,embedding,x,y,w,h) "
+                                 "VALUES(?,?,?,?,?,?,?)", (photo_id,*row[1:])).lastrowid
+            source = self.crop_dir / f"{row[0]}.jpg"
+            staged = self.crop_dir / (uuid4().hex + ".tmp")
+            try:
+                try:
+                    os.link(source, staged)
+                except OSError:
+                    shutil.copyfile(source, staged)
+                os.replace(staged, self.crop_dir / f"{face_id}.jpg")
+            finally:
+                staged.unlink(missing_ok=True)
+        db.execute("INSERT INTO face_scans(photo_id,content_hash) VALUES(?,?) "
+                   "ON CONFLICT(photo_id) DO UPDATE SET content_hash=excluded.content_hash",
+                   (photo_id,content_hash))
+        return True
 
     def process(self, db, photo_id, oriented_image, content_hash):
         """Process an upright Pillow image. The caller owns the SQL transaction."""
@@ -228,12 +279,32 @@ def person_faces(db, person_id):
     return [dict(id=face_id, photoId=photo_id) for face_id, photo_id in rows]
 
 
+def _tidy_name(value):
+    return " ".join(unicodedata.normalize("NFKC", value).split())
+
+
 def name_person(db, person_id, name):
-    if not isinstance(name, str) or len(name.strip()) > 200:
+    if not isinstance(name, str):
+        raise ValueError("Enter a person's name.")
+    name = _tidy_name(name)
+    if len(name) > 200:
         raise ValueError("Use a name of up to 200 characters.")
-    if db.execute("UPDATE people SET name=? WHERE id=?", (name.strip(), person_id)).rowcount != 1:
+    current = db.execute("SELECT name FROM people WHERE id=?", (person_id,)).fetchone()
+    if not current:
         raise ValueError("Person group no longer exists.")
-    return {"ok": True}
+    key = name.casefold()
+    if name and _tidy_name(current[0]).casefold()!=key:
+        # Merely re-saving a legacy name must not combine two distinct people
+        # who already shared that name before same-name merging was introduced.
+        matches = [group for group, label in db.execute("SELECT id,name FROM people WHERE name<>'' AND id<>?", (person_id,))
+                   if _tidy_name(label).casefold()==key]
+        if len(matches) > 1:
+            raise ValueError("Several groups already have that name. Use Merge to choose the person.")
+        if matches:
+            merge_people(db,person_id,matches[0])
+            return {"ok":True,"id":matches[0]}
+    db.execute("UPDATE people SET name=? WHERE id=?", (name,person_id))
+    return {"ok": True, "id":person_id}
 
 
 def merge_people(db, source_id, target_id):

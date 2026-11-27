@@ -1,17 +1,19 @@
 <script lang="ts">
  import {onDestroy} from 'svelte';
- import {call,media,countLabel,type Person,type Face,type Warn,type Inspect} from './api';
+ import {call,media,countLabel,explain,type Person,type Face,type Warn,type Inspect} from './api';
  import Modal from './Modal.svelte';
  import Gallery from './Gallery.svelte';
  import Icon from './Icon.svelte';
  export let revision:number;
  export let inspect:Inspect;
  export let warn:Warn;
- export let changed:()=>void;
  let people:Person[]=[],selected=0,faces:Face[]=[],modal:''|'name'|'merge'|'split'='',editing:Person|undefined,target=0,split=0,name='',busy=false,formError='',loading=true,version=0,faceVersion=0,faceLimit=36,groupLimit=36;
  $: named=people.filter(p=>p.name);
  $: unknown=people.filter(p=>!p.name);
  $: current=people.find(p=>p.id===selected);
+ const normal=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase();
+ $: candidates=modal==='name'?named.filter(p=>p.id!==editing?.id&&normal(p.name).includes(normal(name))):[];
+ $: exactName=candidates.find(p=>normal(p.name)===normal(name));
  async function refresh(r:number){
   const read=++version;try{const groups=await call<Person[]>('people');if(read!==version)return;people=groups;if(selected&&!groups.some(p=>p.id===selected))selected=0;}catch(e){if(read===version)warn(e)}finally{if(read===version)loading=false}
  }
@@ -23,14 +25,28 @@
  function detail(p:Person){selected=p.id;faceLimit=36;faces=[]}
  function edit(p:Person,mode:'name'|'merge'){editing=p;name=p.name||'';target=0;formError='';modal=mode}
  function separate(id:number){split=id;formError='';modal='split'}
- async function save(){
+ function selectMerged(sourceId:number,targetId:number){
+  people=people.filter(p=>p.id!==sourceId);
+  selected=targetId;
+ }
+ async function save(suggestion?:Person){
   if(busy)return;busy=true;formError='';
   try{
-   if(modal==='name'&&editing){if(!name.trim())throw Error('Enter a name.');await call('name_person',{id:editing.id,name:name.trim()})}
-   else if(modal==='merge'&&editing){if(!target)throw Error('Choose a person to merge into.');await call('merge_people',{sourceId:editing.id,targetId:Number(target)});selected=Number(target)}
+   if(modal==='name'&&editing){
+    if(suggestion){
+     await call('merge_people',{sourceId:editing.id,targetId:suggestion.id});
+     selectMerged(editing.id,suggestion.id);
+    }else{
+     if(!name.trim())throw Error('Enter a name.');
+     const result=await call<{ok:true;id:number}>('name_person',{id:editing.id,name:name.trim()});
+     if(result.id!==editing.id)selectMerged(editing.id,result.id);
+     else people=people.map(p=>p.id===result.id?{...p,name:name.trim()}:p);
+    }
+   }
+   else if(modal==='merge'&&editing){if(!target)throw Error('Choose a person to merge into.');await call('merge_people',{sourceId:editing.id,targetId:Number(target)});selectMerged(editing.id,Number(target))}
    else if(modal==='split')await call('split_face',{faceId:split});
-   modal='';changed();
-  }catch(e){formError=e instanceof Error?e.message:String(e)}finally{busy=false}
+   modal='';
+  }catch(e){formError=explain(e)}finally{busy=false}
  }
  onDestroy(()=>{version++;faceVersion++});
 </script>
@@ -57,13 +73,14 @@
 {/if}
 {#if modal}
  <Modal title={modal==='name'?'Name person':modal==='merge'?'Merge people':'Separate face'} close={()=>{if(!busy)modal=''}}>
-  <form class="modal-body" on:submit|preventDefault={save}>
+  <form class="modal-body" on:submit|preventDefault={()=>save()}>
    <header class="modal-heading"><h2>{modal==='name'?(editing?.name?'Edit name':'Name this person'):modal==='merge'?'Merge people':'Separate this face?'}</h2><button type="button" class="circle-btn" aria-label="Close" disabled={busy} on:click={()=>modal=''}><Icon name="close" size={17}/></button></header>
-   {#if modal==='name'&&editing}<div class="person-summary"><img src={media('face',editing.faceId)} alt=""/><span>{countLabel(editing.count,'photo')} in this group</span></div><label class="form-field">Name<input maxlength="100" bind:value={name} placeholder="Enter a name" required/></label>
+   {#if modal==='name'&&editing}<div class="person-summary"><img src={media('face',editing.faceId)} alt=""/><span>{countLabel(editing.count,'photo')} in this group</span></div><label class="form-field">Name<input maxlength="100" bind:value={name} placeholder="Find a person or enter a new name" autocomplete="off" required/></label>
+    {#if candidates.length}<div class="name-suggestions" aria-label="Existing people"><small>Assign this group to an existing person</small>{#each candidates.slice(0,6) as p (p.id)}<button type="button" disabled={busy} on:click={()=>save(p)} aria-label={'Assign to '+p.name}><img src={media('face',p.faceId)} alt=""/><span>{p.name}</span><small>{countLabel(p.count,'photo')}</small><Icon name="next" size={13}/></button>{/each}</div>{/if}
    {:else if modal==='merge'&&editing}<p>Move all matches for <strong>{editing.name||'this unnamed person'}</strong> into the selected group.</p><label class="form-field">Merge into<select bind:value={target} required><option value={0} disabled>Choose a person</option>{#each people.filter(p=>p.id!==editing?.id) as p}<option value={p.id}>{p.name||'Unnamed group '+p.id} · {countLabel(p.count,'photo')}</option>{/each}</select></label>
    {:else}<p>This face will move into a new unnamed group. The original photo stays in your library.</p>{/if}
    {#if formError}<p class="form-error" role="alert">{formError}</p>{/if}
-   <div class="modal-actions"><button type="button" class="soft-btn" disabled={busy} on:click={()=>modal=''}>Cancel</button><button class="primary-btn" type="submit" disabled={busy||(modal==='merge'&&!target)||(modal==='name'&&!name.trim())}>{busy?'Saving…':modal==='name'?'Save name':modal==='merge'?'Merge groups':'Separate face'}</button></div>
+   <div class="modal-actions"><button type="button" class="soft-btn" disabled={busy} on:click={()=>modal=''}>Cancel</button><button class="primary-btn" type="submit" disabled={busy||(modal==='merge'&&!target)||(modal==='name'&&!name.trim())}>{busy?'Saving…':modal==='name'?(exactName?'Assign to existing person':'Save name'):modal==='merge'?'Merge groups':'Separate face'}</button></div>
   </form>
  </Modal>
 {/if}

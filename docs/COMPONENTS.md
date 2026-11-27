@@ -1,6 +1,6 @@
 # Distribution components
 
-The Windows installer includes the desktop host, web interface, Python runtime, native codecs and face models. Microsoft Edge WebView2 is supplied by the operating system. Build-time package resolution is recorded in `src-tauri/Cargo.lock`, `package-lock.json` and `engine/requirements.txt`.
+The Windows installer includes the desktop host, web interface, Python runtime, native codecs, face models and visual-tag model. The desktop uses Microsoft Edge WebView2 installed on Windows. Build-time package resolution is recorded in `src-tauri/Cargo.lock`, `package-lock.json` and `engine/requirements.txt`.
 
 | Component | Use | Upstream |
 | --- | --- | --- |
@@ -12,6 +12,9 @@ The Windows installer includes the desktop host, web interface, Python runtime, 
 | BLAKE3 | File-content hashes | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) |
 | Send2Trash and pywin32 | Windows shell recycling | [send2trash](https://github.com/arsenetar/send2trash) and [pywin32](https://github.com/mhammond/pywin32) |
 | YuNet and SFace | Face detection and feature extraction | See the pinned versions and notices in [the models directory](../engine/models/README.md). |
+| TinyCLIP ViT-8M/16 | Local visual tags from photograph pixels and precomputed label vectors | [Pinned model, preparation, hashes and licence](../engine/models/TAGGING.md) |
+| ONNX Runtime | CPU inference for the bundled TinyCLIP vision encoder | [Microsoft ONNX Runtime](https://github.com/microsoft/onnxruntime) |
+| watchdog | Native filesystem change events from indexed folders | [watchdog](https://github.com/gorakhargosh/watchdog) |
 | Instrument Serif and DM Sans | Display and interface fonts | [instrumentserif](https://github.com/google/fonts/tree/main/ofl/instrumentserif) and [dmsans](https://github.com/google/fonts/tree/main/ofl/dmsans) |
 
 Font notices are in `brand/licences`. Model licences sit beside the weights. The Windows distribution includes wheel-supplied notices under `engine/_internal/licences`, including the image codecs’ upstream notices.

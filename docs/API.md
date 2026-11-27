@@ -1,23 +1,44 @@
 # Desktop API
 
-All identifiers named id are positive integers. All lists below are arrays unless an object is specified. Files remain addressable by distinct ids even when contents match.
+The frontend calls the Tauri command `api` with `{method,params}`. The Rust host forwards the request to one local worker over UTF-8 JSON lines. Every request has an integer `id` and receives either `{id,result}` or `{id,error}`. Photo, face, person and source IDs are positive integers. Paths with identical contents retain distinct photo IDs.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| status | {} | {total, roots:[{id,path,mode,destination}], job:{state,phase,done,total,errors,message}, people, exact, similar} |
-| import | {path,mode:"index" or "copy",destination?:string} | {ok:true} queues job |
-| remove_root | {id} | {ok:true} stops tracking a source and preserves files on disk and overlapping sources |
-| rescan / pause / resume | {} | {ok:true} |
-| photos | {query?:string,folder?:string,person?:id,offset?:int,limit?:int,order?:"newest" or "oldest"} | {items:[Photo], total} |
-| photo | {id} | Photo plus prepared preview |
-| folders | {} | [{path,count}] representing actual directories containing indexed photos |
-| duplicates | {kind:"exact" or "similar",offset?:int,limit?:int} | {items:[{a:Photo,b:Photo}],total} |
-| keep_both | {a:id,b:id} | {ok:true} marks a reviewed pair |
-| recycle | {id,keepId} | {ok:true} after confirming both file identities and selected pair |
-| people | {} | [{id,name,faceId,count}] where name may be empty |
-| person_faces | {id} | [{id,photoId}] |
-| name_person | {id,name} | {ok:true} |
-| merge_people | {sourceId,targetId} | {ok:true} |
-| split_face | {faceId} | {ok:true} assigns the face to a new unnamed group |
+| `status` | `{}` | `{total,roots,job,people,exact,similar}` |
+| `import` | `{path,mode,destination?}` | `{ok:true}` queues a selected source. Modes are `index` and `copy`. Copy mode requires a separate destination directory. |
+| `remove_root` | `{id}` | `{ok:true}` stops tracking a source and preserves files and overlapping source memberships. |
+| `rescan`, `pause`, `resume` | `{}` | `{ok:true}` |
+| `photos` | `{query?,folder?,person?,tag?,offset?,limit?,order?}` | `{items:Photo[],total}` with a default page of 100 and maximum of 300. Ordering accepts `newest` and `oldest`. |
+| `photo` | `{id}` | Photo with a prepared preview and `tags:PhotoTag[]` |
+| `folders` | `{}` | `[{path,count}]` |
+| `tags` | `{}` | `[{name,count,inferred}]` across available files |
+| `duplicates` | `{kind,offset?,limit?}` | `{items:[{a:Photo,b:Photo}],total}`. Kind accepts `exact` and `similar`. |
+| `keep_both` | `{a,b}` | `{ok:true}` records a reviewed pair. |
+| `recycle` | `{id,keepId}` | `{ok:true}` after validating the two files and moving the selected file to the Windows Recycle Bin. |
+| `bulk_exact_preview` | `{}` | `{token,count,bytes,groups,protected,samples:[{keeper:Photo,remove:Photo}]}` |
+| `bulk_exact_recycle` | `{token,limit?}` | `{done,total,processed,recycled,skipped,bytes,errors:string[]}` |
+| `people` | `{}` | `[{id,name,faceId,count}]`. An empty name indicates an unnamed group. |
+| `person_faces` | `{id}` | `[{id,photoId}]` |
+| `name_person` | `{id,name}` | `{ok:true,id}` returns the resulting person ID. Entering an existing unambiguous name merges the group into that person. An ambiguous existing name returns an error. |
+| `merge_people` | `{sourceId,targetId}` | `{ok:true}` |
+| `split_face` | `{faceId}` | `{ok:true}` assigns the face to a new unnamed group. |
 
-Photo = {id,name,path,folder,captured,width,height,bytes,format}. Captured is ISO local date/time. Job states idle, running, paused, error. Errors is a cumulative number for the current/last job. SQLite and all annotations live under application data. Frontend search supports words in names/paths or assigned person names. Media helper returns a local protocol URL with an optional revision query.
+`Photo` contains `id,name,path,folder,captured,width,height,bytes,format`. Capture time is local ISO date/time. `PhotoTag` contains `name,inferred,score`. The score is a cosine-similarity value. A broad inferred tag such as Holiday expresses a visual suggestion. A named tag filter uses case-insensitive equality. Text queries support substrings in paths, dates, person names and tag names.
+
+Each source in `status.roots` has `id,path,mode,destination,lastError`. Job state is `idle`, `running`, `paused` or `error`. The job also reports `phase,done,total,errors,message`. Progress counts refer to the current phase. The tag upgrade scans cached thumbnails and shares classifications across files with the same content digest.
+
+## Exact-copy cleanup
+
+The preview freezes the eligible file IDs, their content digests and the keeper for each group. It includes up to eight example removals. `count` and `bytes` cover the full plan. Bytes describe selected files. Filesystem compression, hard links and Recycle Bin retention affect space use.
+
+Both endpoints of any existing **Keep both** decision are protected. Keepers are chosen from protected files first, organised-import files next, and then by the earliest catalogue ID. A fresh preview replaces the previous token. Tokens last for an hour after their most recent use and belong to the current worker process.
+
+For progress updates, pass `limit:12` and reuse the same token until `done`. Totals are cumulative. Each operation verifies the current bytes of both files and keeps the retained file open with a Windows sharing lock. A missing keeper, newly protected candidate, hard link, changed file or shell failure produces a skip. The result includes up to twelve diagnostics. Repeating a completed token returns its final result.
+
+## Live updates and native commands
+
+The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people` and `tags`. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
+
+The native folder picker returns an absolute directory path or null. `reveal_photo` opens the containing directory in Explorer using a catalogue photo ID. The local media protocol serves `thumb/{photoId}`, `preview/{photoId}` and `face/{faceId}`. Call `photo` to prepare a preview before displaying it.
+
+The worker watches indexed sources while the desktop is open. Its internal `rescan_root` request takes `{id}` and returns `{ok:true,queued}`. A busy or missing source yields `queued:false`. Copy sources are imported explicitly.

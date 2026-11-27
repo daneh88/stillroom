@@ -1,24 +1,35 @@
 # Stillroom
 
-Stillroom is a local Windows desktop photo library. The deliverable is an installable Windows x64 app and its buildable source. Its first launch opens an empty library and lets the owner choose what to index. No account or hosted service is needed.
+Stillroom is a Windows x64 desktop application for organising photos stored on local disks. A new library starts empty. The owner chooses which folders to index or copy. All image processing, recognition and catalogue management run on the PC.
 
-## Product and implementation plan
+## Product
 
-1. Preserve the mockups’ warm paper, forest green and editorial typography. Finish an original small-size app mark, a vector wordmark and lockup, colour system, local fonts and a short usage guide.
-2. Build a Tauri 2 Windows shell with a Svelte and TypeScript frontend. Use a single bundled CPU worker, communicating over local process pipes, for SQLite, image codecs, hashing and OpenCV. Package both processes, fonts and face models together. The worker starts its scan threads on demand.
-3. Support two import modes. Index a selected existing folder in place, or copy its images into a separate destination using capture-date folders. Verify copied contents, preserve source files, avoid collisions, and allow interrupted work to resume. Track progress, pause, resume and rescan. Account for unavailable folders and damaged images. Target JPEG, PNG, WebP, TIFF, BMP, GIF and HEIC/HEIF still images.
-4. Create a searchable timeline, a physical folder browser, full-photo previews with metadata, and an empty-library experience. Load images on demand. Provide exact and visually similar duplicate review, inspect both versions, keep both, or explicitly recycle an individual duplicate using Windows’ Recycle Bin.
-5. Detect and match faces locally with YuNet and SFace. Provide group inspection, naming, merging and correction. Keep decisions across restarts and rescans. Expose model and scan errors.
-6. Test with isolated generated photos and copies. Verify exact and near matches, metadata dates, safe import/collisions, restart and rescan, recognition and manual corrections. Drive the packaged app through WebView2 on Windows, including visible first launch, import, photos, people and duplicate actions. Build and smoke-test the Windows distribution. Record actual results and limits here and in the README.
+The interface uses warm paper and forest green, an original stacked-photo mark, Instrument Serif headings and DM Sans controls. The catalogue has five views.
 
-## Internal interface
+| View | Purpose |
+| --- | --- |
+| Timeline | Browse by capture date, search the library, inspect a preview and reveal its original in Explorer. |
+| People | Review face groups, name new people, assign matches to existing people, merge groups and separate incorrect matches. |
+| Tags | Browse locally recognised visual subjects and filter photos by tag. Contextual suggestions are labelled in the interface. |
+| Folders | Browse the real directories containing the indexed or managed originals. |
+| Duplicates | Review exact and similar pairs individually or preview and recycle verified exact copies in bulk. |
 
-The UI calls Tauri `api` with `{method, params}` (camelCase JSON). The Rust host forwards newline-delimited JSON on private stdin/stdout to one bundled worker, using `{id,method,params}` / `{id,result}` or `{id,error}`. Native folder selection uses Tauri command `pick_folder`; releasing the dialog returns a string or null. Media URLs are available from the UI helper for `thumb/{photoId}`, `preview/{photoId}` and `face/{faceId}`. Cache files are `thumbs/{id}.jpg`, `previews/{id}.jpg` and `faces/{id}.jpg` inside application data. Call `photo` before displaying a full preview. The worker entry accepts `--data-dir PATH` and `--models-dir PATH`. See `API.md`.
+Indexing in place preserves existing folder structure. Organised import verifies copies, handles filename collisions and creates capture-date folders. The jobs support pause, resume and restart. The library activity panel lists sources and scan errors. [User guide](../README.md) · [Brand identity](../brand/IDENTITY.md)
+
+## Implementation
+
+The Tauri 2 host owns the Windows window, native folder picker, Explorer integration and local media protocol. Svelte and TypeScript render the views. The Rust host and bundled Python worker exchange newline-delimited JSON over private process pipes. SQLite stores the catalogue and review decisions. OpenCV runs YuNet and SFace. ONNX Runtime runs the bundled TinyCLIP image encoder on the CPU. Tags are cached per image content hash and model version.
+
+The worker emits `library-changed` with a revision and the affected domains. The host forwards that event to the local WebView2 client. The UI subscribes before loading current status, combines notifications received close together and retains changes that arrive during an in-flight request. A progress-only event updates status without querying the photo grid. An idle window has no status polling timer.
+
+Windows filesystem notifications monitor available **Index in place** roots recursively while the desktop application is open. The watcher coalesces related events and queues a rescan of the affected root. Use **Rescan folders** for changes made while Stillroom was closed or after reconnecting an unavailable source. Dated imports remain explicit. To watch a managed destination independently, add that destination as an indexed root.
+
+Exact bulk recycling takes a preview token, processes a frozen list in batches and rechecks the original files on disk. Files protected by **Keep both** are preserved. The completion response includes skipped files and errors. The API contract describes the catalogue operations, events and local media URLs. [Desktop API](API.md)
 
 ## Verification record
 
-Objective: a usable, branded, offline Windows application implementing the four mockup screens.
+The 1.0 Windows installer passed the original desktop scenarios, including import, face correction, duplicate review, restart, the native folder picker and Explorer selection. [1.0 release verification](VERIFICATION.md)
 
-Last verified on 26 November 2026: the final Windows x64 installer installed and passed all eight end-to-end check groups in the native WebView2 client. The installed worker and models match their release inputs. Eight engine tests, the Rust media-path test and the frozen seven-format import test passed. The Svelte production build reports zero errors or warnings. The actual Windows folder picker and Explorer selection were also exercised. See [release verification](VERIFICATION.md).
+On 27 November 2026 the 1.1 production frontend passed type checks and built with zero Svelte warnings. A Chrome client connected to the real isolated worker exercised suggested and typed identity assignment, tag filtering and search, filesystem notifications, frozen bulk previews and changes arriving during an in-flight request. A 14-file clean-up recycled 13 verified copies and skipped a file whose contents changed after preview. The measured idle window made zero catalogue calls over five seconds. The 1.1 release record tracks packaged Windows checks and their limits. [1.1 release verification](VERIFICATION-1.1.md)
 
-Release status: version 1.0.0 complete. No outstanding acceptance blockers. The source and Windows installer are available alongside the project. Changes made to personal libraries in normal use are stored separately from the application installation.
+Google Photos features considered for future releases are tracked separately from the implemented 1.1 feature set. [Feature comparison](GOOGLE-PHOTOS.md)

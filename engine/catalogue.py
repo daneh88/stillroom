@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import faces
 import media
+import tags
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS photos(id INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT
 CREATE INDEX IF NOT EXISTS photo_dates ON photos(available,captured,id);
 CREATE INDEX IF NOT EXISTS photo_hashes ON photos(available,hash,id);
 CREATE INDEX IF NOT EXISTS photo_folders ON photos(available,folder_key);
+CREATE INDEX IF NOT EXISTS photo_active_ids ON photos(available,id);
 CREATE TABLE IF NOT EXISTS members(root_id INTEGER REFERENCES roots(id),source_key TEXT,photo_id INTEGER REFERENCES photos(id),
  source_hash TEXT,source_bytes INTEGER,source_mtime INTEGER,seen_job INTEGER,PRIMARY KEY(root_id,source_key));
 CREATE INDEX IF NOT EXISTS member_photo ON members(photo_id);
@@ -37,6 +39,9 @@ CREATE INDEX IF NOT EXISTS job_state ON jobs(state,id);
 CREATE TABLE IF NOT EXISTS work_files(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
  path TEXT NOT NULL,completed INTEGER DEFAULT 0,UNIQUE(job_id,path));
 CREATE INDEX IF NOT EXISTS pending_files ON work_files(job_id,completed,id);
+CREATE TABLE IF NOT EXISTS analysis_batches(job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS analysis_tasks(job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
+ photo_id INTEGER REFERENCES photos(id),PRIMARY KEY(job_id,photo_id)) WITHOUT ROWID;
 """
 
 PHOTO_FIELDS = ("id", "name", "path", "folder", "captured", "width", "height", "bytes", "format")
@@ -130,8 +135,35 @@ def finish_recycle(db, photo_id):
     db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (photo_id,))
 
 
+def recycle_checked(db, selected, kept):
+    from media import guarded_original
+    # Windows denies writes and renames to the keeper throughout the shell
+    # operation. A second file handle verifies the selected bytes just before
+    # recycling. Physical hard links already share their underlying storage.
+    with guarded_original(kept,allow_delete=False) as (keeper,_), guarded_original(selected,allow_delete=True) as (removed,_):
+        if os.path.samefile(keeper,removed):
+            raise ValueError("These paths already share the same file on disk.")
+        db.execute("INSERT INTO recycle_intents VALUES(?)", (selected["id"],))
+        db.commit()
+        try:
+            recycle_file(removed)
+        except Exception:
+            if removed.exists():
+                db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (selected["id"],))
+            else:
+                finish_recycle(db,selected["id"])
+            db.commit()
+            raise
+    if removed.exists():
+        db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (selected["id"],))
+        db.commit()
+        raise OSError("Windows did not recycle the selected file.")
+    finish_recycle(db,selected["id"])
+    db.commit()
+
+
 class Catalogue:
-    def __init__(self, data_dir, models_dir):
+    def __init__(self, data_dir, models_dir, on_change=None):
         self.data = Path(data_dir).resolve()
         self.models = Path(models_dir).resolve()
         for folder in (self.data, self.data/"thumbs", self.data/"previews", self.data/"faces"):
@@ -141,7 +173,14 @@ class Catalogue:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
             faces.init_schema(db)
+            tags.init_schema(db)
             setup_search(db)
+            previous = db.execute("SELECT value FROM settings WHERE key='semantic_version'").fetchone()
+            if previous is None or previous[0] != tags.MODEL_VERSION:
+                count = db.execute("SELECT COUNT(*) FROM photos WHERE available=1").fetchone()[0]
+                if count and not db.execute("SELECT 1 FROM jobs WHERE root_id IS NULL AND state IN ('active','queued')").fetchone():
+                    db.execute("INSERT INTO jobs(root_id,phase,total) VALUES(NULL,'Adding visual tags',?)",(count,))
+                db.execute("INSERT OR REPLACE INTO settings VALUES('semantic_version',?)",(tags.MODEL_VERSION,))
             db.execute("INSERT OR IGNORE INTO settings VALUES('library',?)", (uuid4().hex,))
             db.execute("INSERT OR IGNORE INTO settings VALUES('paused','0')")
             self.token = db.execute("SELECT value FROM settings WHERE key='library'").fetchone()[0]
@@ -153,12 +192,15 @@ class Catalogue:
             db.commit()
         self.wake = threading.Event()
         self.stop = threading.Event()
+        self.notify = on_change or (lambda *domains: None)
+        self.bulk_plan = None
         self.files_lock = threading.RLock()
         self.status_lock = threading.Lock()
         self.status_watch = sqlite3.connect(self.database,check_same_thread=False)
         self.status_version = None
         self.status_value = None
         self.engine = None
+        self.tagger = None
         from scanning import run_scanner
         self.thread = threading.Thread(target=run_scanner, args=(self,), name="stillroom-index", daemon=True)
         self.thread.start()
@@ -200,6 +242,8 @@ class Catalogue:
     def enqueue(db, root_id):
         if not db.execute("SELECT 1 FROM jobs WHERE root_id=? AND state IN ('queued','active')", (root_id,)).fetchone():
             db.execute("INSERT INTO jobs(root_id) VALUES(?)", (root_id,))
+            return True
+        return False
 
     def status(self, db):
         # data_version on one long-lived observer changes on every commit from
@@ -239,20 +283,29 @@ class Catalogue:
         if params.get("person"):
             parts.append("EXISTS(SELECT 1 FROM faces f WHERE f.photo_id=p.id AND f.person_id=?)")
             values.append(int(params["person"]))
+        if params.get("tag"):
+            parts.append("""p.hash IN (SELECT t.content_hash FROM photo_tags t JOIN tag_scans s USING(content_hash)
+                        WHERE t.name=? COLLATE NOCASE AND s.model_version=?)""")
+            values.extend((str(params["tag"]),tags.MODEL_VERSION))
         for term in str(params.get("query") or "").split()[:20]:
             if len(term) >= 3 and "\x00" not in term:
                 literal = '"' + term.replace('"','""') + '"'
                 parts.append("""p.id IN (
                     SELECT rowid FROM photo_search WHERE photo_search MATCH ?
                     UNION SELECT f.photo_id FROM faces f WHERE f.person_id IN
-                    (SELECT rowid FROM person_search WHERE person_search MATCH ?))""")
-                values.extend([literal,literal])
+                    (SELECT rowid FROM person_search WHERE person_search MATCH ?)
+                    UNION SELECT pp.id FROM photo_tags t JOIN tag_scans s USING(content_hash)
+                    JOIN photos pp ON pp.available=1 AND pp.hash=t.content_hash
+                    WHERE s.model_version=? AND instr(lower(t.name),lower(?))>0)""")
+                values.extend([literal,literal,tags.MODEL_VERSION,term])
                 continue
             escaped = term.replace("!","!!").replace("%","!%").replace("_","!_")
             text = "%"+escaped+"%"
             parts.append("""(p.path LIKE ? ESCAPE '!' OR p.captured LIKE ? ESCAPE '!' OR EXISTS
-              (SELECT 1 FROM faces f JOIN people g ON g.id=f.person_id WHERE f.photo_id=p.id AND g.name LIKE ? ESCAPE '!'))""")
-            values.extend([text, text, text])
+              (SELECT 1 FROM faces f JOIN people g ON g.id=f.person_id WHERE f.photo_id=p.id AND g.name LIKE ? ESCAPE '!')
+              OR p.hash IN (SELECT t.content_hash FROM photo_tags t JOIN tag_scans s USING(content_hash)
+              WHERE s.model_version=? AND t.name LIKE ? ESCAPE '!'))""")
+            values.extend([text, text, text, tags.MODEL_VERSION, text])
         source = " FROM photos p WHERE " + " AND ".join(parts)
         total = db.execute("SELECT COUNT(*)"+source, values).fetchone()[0]
         direction = "ASC" if params.get("order") == "oldest" else "DESC"
@@ -277,7 +330,7 @@ class Catalogue:
         with contextlib.closing(connect(self.database)) as db:
             result = self.dispatch(db, method, params)
             db.commit()
-        if method in ("import","rescan","pause","resume"):
+        if method in ("import","rescan","rescan_root","pause","resume"):
             self.wake.set()
         return result
 
@@ -285,6 +338,15 @@ class Catalogue:
         if method == "status": return self.status(db)
         if method == "photos": return self.photos(db,p)
         if method == "duplicates": return self.duplicates(db,p)
+        if method == "tags": return tags.list_tags(db)
+        if method == "bulk_exact_preview":
+            from cleanup import ExactPlan
+            self.bulk_plan = ExactPlan(db)
+            return self.bulk_plan.summary
+        if method == "bulk_exact_recycle":
+            if self.bulk_plan is None:
+                raise ValueError("Review a cleanup preview before recycling.")
+            return self.bulk_plan.execute(self,db,p["token"],p.get("limit"))
         if method == "folders":
             return [dict(r) for r in db.execute("SELECT folder path,COUNT(*) count FROM photos WHERE available=1 GROUP BY folder_key ORDER BY folder_key")]
         if method == "import": return self.import_root(db,p)
@@ -306,6 +368,10 @@ class Catalogue:
         if method == "rescan":
             for row in db.execute("SELECT id FROM roots").fetchall(): self.enqueue(db,row[0])
             return OK
+        if method == "rescan_root":
+            rid = int(p["id"])
+            exists = db.execute("SELECT 1 FROM roots WHERE id=?",(rid,)).fetchone()
+            return {"ok":True,"queued":bool(exists and self.enqueue(db,rid))}
         if method in ("pause","resume"):
             if method == "resume" or db.execute("SELECT 1 FROM jobs WHERE state IN ('active','queued')").fetchone():
                 db.execute("UPDATE settings SET value=? WHERE key='paused'", ("1" if method=="pause" else "0",))
@@ -317,7 +383,7 @@ class Catalogue:
                 preview = self.data / "previews" / (str(row["id"])+".jpg")
                 if not preview.is_file():
                     media.atomic_jpeg(media.read_image(original,2400),preview,90)
-                return photo_dict(row)
+                return {**photo_dict(row),"tags":tags.for_photo(db,row["id"])}
         if method in ("keep_both","recycle"):
             with self.files_lock:
                 db.execute("BEGIN IMMEDIATE")
@@ -328,26 +394,7 @@ class Catalogue:
                     a,b = confirmed_pair(db,p["id"],p["keepId"])
                     selected = a if a["id"]==int(p["id"]) else b
                     kept = b if selected["id"]==a["id"] else a
-                    checked_file(kept,True)
-                    removed = checked_file(selected,True)
-                    # If power fails after the shell succeeds, recover this
-                    # intent on launch before a copy-mode rescan can recreate it.
-                    db.execute("INSERT INTO recycle_intents VALUES(?)", (selected["id"],))
-                    db.commit()
-                    try:
-                        recycle_file(removed)
-                    except Exception:
-                        if removed.exists():
-                            db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (selected["id"],))
-                        else:
-                            finish_recycle(db,selected["id"])
-                        db.commit()
-                        raise
-                    if removed.exists():
-                        db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (selected["id"],))
-                        db.commit()
-                        raise OSError("Windows did not recycle the selected file.")
-                    finish_recycle(db,selected["id"])
+                    recycle_checked(db,selected,kept)
                 db.commit()
             return OK
         if method == "people": return faces.people(db)

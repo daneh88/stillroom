@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -160,6 +161,8 @@ class CatalogueTest(unittest.TestCase):
             self.call("import",path=str(self.source),mode="index")
             self.assertTrue(entered.wait(5))
             self.call("pause")
+            root = self.call("status")["roots"][0]
+            self.assertFalse(self.call("rescan_root",id=root["id"])["queued"])
             release.set()
             self.assertEqual(self.call("status")["job"]["state"],"paused")
             self.library.close()
@@ -212,6 +215,102 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(self.call("photos")["items"][0]["path"],str(first))
         self.assertTrue(second.is_file())
         self.assertEqual(self.ingest()["total"],2)
+
+    def test_bulk_plan_is_frozen_protected_and_rechecks_changed_bytes(self):
+        for name in "abcde":
+            shutil.copy2(FIXTURE,self.source/f"{name}.jpg")
+        with Image.open(FIXTURE) as original:
+            original.thumbnail((330,330))
+            original.save(self.source/"web.jpg",quality=73)
+        self.ingest()
+        by_name = {p["name"]:p for p in self.call("photos")["items"]}
+        self.call("keep_both",a=by_name["a.jpg"]["id"],b=by_name["b.jpg"]["id"])
+        stale = self.call("bulk_exact_preview")["token"]
+        plan = self.call("bulk_exact_preview")
+        self.assertEqual((plan["groups"],plan["count"],plan["protected"]),(1,3,2))
+        self.assertEqual({x["remove"]["name"] for x in plan["samples"]},{"c.jpg","d.jpg","e.jpg"})
+        for sample in plan["samples"]:
+            self.assertEqual(sample["keeper"]["name"],"a.jpg")
+        with self.assertRaisesRegex(ValueError,"expired"):
+            self.call("bulk_exact_recycle",token=stale)
+        changed = self.source/"c.jpg"
+        info = changed.stat()
+        changed.write_bytes(b"x"*info.st_size)
+        os.utime(changed,ns=(info.st_atime_ns,info.st_mtime_ns))
+        missing = self.source/"d.jpg"
+        missing.rename(self.base/"offline.jpg")
+        shutil.copy2(FIXTURE,self.source/"appeared-after-preview.jpg")
+        removed = []
+        def fake_recycle(path):
+            removed.append(path.name)
+            path.rename(self.base/("bin-"+path.name))
+        with patch("catalogue.recycle_file",fake_recycle):
+            progress = self.call("bulk_exact_recycle",token=plan["token"],limit=1)
+            self.assertFalse(progress["done"])
+            result = self.call("bulk_exact_recycle",token=plan["token"])
+            self.assertEqual(self.call("bulk_exact_recycle",token=plan["token"]),result)
+        self.assertEqual(removed,["e.jpg"])
+        self.assertEqual((result["recycled"],result["skipped"],result["total"]),(1,2,3))
+        self.assertEqual(changed.read_bytes(),b"x"*info.st_size)
+        self.assertTrue(all((self.source/name).is_file() for name in ("a.jpg","b.jpg","web.jpg","appeared-after-preview.jpg")))
+
+    def test_bulk_prefers_managed_and_skips_missing_keeper_or_new_keep_both(self):
+        for i,(name,colour) in enumerate((("sky","blue"),("rose","red"),("leaf","green"))):
+            Image.new("RGB",(180,120),colour).save(self.source/(name+".jpg"))
+        self.ingest()
+        target = self.base/"Organised"
+        target.mkdir()
+        self.ingest(mode="copy",destination=str(target))
+        plan = self.call("bulk_exact_preview")
+        self.assertEqual((plan["groups"],plan["count"]),(3,3))
+        self.assertTrue(all(Path(pair["keeper"]["path"]).is_relative_to(target) for pair in plan["samples"]))
+        lost,manual,normal = plan["samples"]
+        keeper = Path(lost["keeper"]["path"])
+        keeper.rename(self.base/"keeper-offline.jpg")
+        self.call("keep_both",a=manual["remove"]["id"],b=manual["keeper"]["id"])
+        with patch("catalogue.recycle_file",lambda p:p.rename(self.base/("bin-"+p.name))):
+            result = self.call("bulk_exact_recycle",token=plan["token"])
+        self.assertEqual((result["recycled"],result["skipped"]),(1,2))
+        self.assertTrue(Path(lost["remove"]["path"]).exists())
+        self.assertTrue(Path(manual["remove"]["path"]).exists())
+        self.assertTrue(Path(normal["keeper"]["path"]).exists())
+        self.assertFalse(Path(normal["remove"]["path"]).exists())
+
+    def test_upgrade_backfill_uses_thumbnails_and_keeps_existing_people(self):
+        from media import read_image
+        for name in ("match-a.jpg","match-b.jpg"):
+            shutil.copy2(ROOT/"tests"/"fixtures"/"tags"/"match.jpg",self.source/name)
+        shutil.copy2(FIXTURE,self.source/"person.jpg")
+        dest = self.base/"managed"; dest.mkdir()
+        self.ingest(mode="copy",destination=str(dest))
+        named = self.call("people")[0]
+        self.call("name_person",id=named["id"],name="Saved person")
+        groups = self.call("people")
+        self.library.close()
+        self.source.rename(self.base/"disconnected")
+        with closing(connect(self.base/"data"/"catalogue.sqlite3")) as db, db:
+            db.execute("DELETE FROM tag_scans")
+            db.execute("DELETE FROM photo_tags")
+            db.execute("DELETE FROM settings WHERE key='semantic_version'")
+        reads,events = [],[]
+        def only_thumbnail(path,max_size):
+            reads.append(path)
+            self.assertEqual(path.parent,self.base/"data"/"thumbs")
+            return read_image(path,max_size)
+        with patch("media.read_image",side_effect=only_thumbnail),patch("faces.FaceEngine.copy_cached") as face_cache,patch("faces.FaceEngine.process") as face_infer:
+            self.library = Catalogue(self.base/"data",MODELS,on_change=lambda *domains:events.append(domains))
+            state = self.finish()
+            self.assertEqual((state["job"]["state"],state["job"]["errors"],state["job"]["done"],state["job"]["total"]),
+                             ("idle",0,3,3),state)
+            face_cache.assert_not_called()
+            face_infer.assert_not_called()
+        self.assertEqual(len(reads),2)
+        self.assertTrue(any("tags" in e for e in events))
+        self.assertEqual(self.call("people"),groups)
+        self.assertEqual(self.call("photos",tag="football")["total"],2)
+        self.assertEqual(self.call("photos",query="foot")["total"],2)
+        match_id = self.call("photos",tag="Football")["items"][0]["id"]
+        self.assertIn("Football",[t["name"] for t in self.call("photo",id=match_id)["tags"]])
 
 
 if __name__ == "__main__":

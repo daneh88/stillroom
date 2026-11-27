@@ -1,6 +1,6 @@
 [package]
 name = "stillroom"
-version = "1.0.0"
+version = "1.1.0"
 description = "A local desktop photo library"
 authors = ["Stillroom"]
 edition = "2021"

@@ -2,8 +2,10 @@
  import {onDestroy} from 'svelte';
  import {call,media,formatBytes,countLabel,type Pair,type Page,type Photo,type Warn} from './api';
  import Icon from './Icon.svelte';import Modal from './Modal.svelte';
- export let revision:number;export let exact:number;export let similar:number;export let warn:Warn;export let changed:()=>void;
+ import BulkCopies from './BulkCopies.svelte';
+ export let revision:number;export let exact:number;export let similar:number;export let warn:Warn;
  let kind:'exact'|'similar'='exact',index=0,keep=-1,total=0,pair:Pair|undefined,pending=false,wait=false,confirm: {kept:Photo;other:Photo;key:string}|undefined,version=0,message='',feedback='',lastPair='',hasLoaded=false;
+ let bulk=false;
  async function load(type:'exact'|'similar',offset:number,r:number){
   const read=++version;pending=true;
   try{const response=await call<Page<Pair>>('duplicates',{kind:type,offset,limit:1});if(read!==version)return;total=response.total;if(offset>=total&&offset>0){keep=-1;confirm=undefined;pair=undefined;index=Math.max(0,total-1);return}const p=response.items[0];const key=p?type+'-'+p.a.id+'-'+p.b.id:'';if(key!==lastPair){keep=-1;lastPair=key;confirm=undefined}pair=p;hasLoaded=true}
@@ -16,12 +18,13 @@
  async function decide(action:'keep_both'|'recycle'){
   const p=pair,choice=confirm;if(!p||wait||pending||(action==='recycle'&&(!choice||choice.key!==lastPair)))return;wait=true;message='';
   try{if(action==='keep_both')await call('keep_both',{a:p.a.id,b:p.b.id});else if(choice)await call('recycle',{id:choice.other.id,keepId:choice.kept.id});
-   confirm=undefined;feedback=action==='keep_both'?'Both copies kept.':choice!.other.name+' was sent to the Recycle Bin.';keep=-1;await load(kind,index,revision);changed();
+   confirm=undefined;feedback=action==='keep_both'?'Both copies kept.':choice!.other.name+' was sent to the Recycle Bin.';keep=-1;
+   if(pair===p){pair=undefined;hasLoaded=false}
   }catch(e){message=String(e);if(!confirm)warn(e)}finally{wait=false}
  }
  onDestroy(()=>++version);
 </script>
-<header class="page-head"><div><h1>Duplicates</h1><p>Compare matching photos across your folders.</p></div></header>
+<header class="page-head"><div><h1>Duplicates</h1><p>Compare matching photos across your folders.</p></div>{#if kind==='exact'&&exact>0}<button class="soft-btn" disabled={wait} on:click={()=>bulk=true}><Icon name="duplicates" size={15}/>Review all exact copies</button>{/if}</header>
 <div class="tabs"><button class:active={kind==='exact'} aria-pressed={kind==='exact'} on:click={()=>tab('exact')}>Exact copies <span>{exact}</span></button><button class:active={kind==='similar'} aria-pressed={kind==='similar'} on:click={()=>tab('similar')}>Similar photos <span>{similar}</span></button></div>
 {#if feedback}<div class="notice" role="status"><Icon name="check" size={16}/>{feedback}<button aria-label="Dismiss notice" on:click={()=>feedback=''}><Icon name="close" size={14}/></button></div>{/if}
 {#if pair}
@@ -41,3 +44,4 @@
  {#if message}<p class="form-error" role="alert">{message}</p>{/if}
  <div class="modal-actions"><button class="soft-btn" disabled={wait} on:click={()=>confirm=undefined}>Cancel</button><button class="danger-btn" disabled={wait||pending} on:click={()=>decide('recycle')}>{wait?'Recycling…':'Move to Recycle Bin'}</button></div></div></Modal>
 {/if}
+{#if bulk}<BulkCopies close={()=>bulk=false}/>{/if}

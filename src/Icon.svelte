@@ -2,6 +2,7 @@
   export let name:string;
   export let size=18;
   const paths:Record<string,string>={
+    tags:'M3 4h8l9 9a2 2 0 0 1 0 2.8L15.8 20a2 2 0 0 1-2.8 0l-10-10z M8.4 7.7a.7.7 0 1 1-1.4 0 .7.7 0 0 1 1.4 0z',
     timeline:'M3 5h18v14H3z M3 11h18 M10 5v6 M15 11v8', people:'M15 20v-1a5 5 0 0 0-10 0v1 M17 5a3.2 3.2 0 0 1 0 6 M18 14a5 5 0 0 1 3 4.5 M12.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
     folders:'M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     duplicates:'M9 8h10a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 19 21H9a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 9 8z M15.5 8V5A2 2 0 0 0 13.5 3H5a2 2 0 0 0-2 2v8.5a2 2 0 0 0 2 2h2.5',

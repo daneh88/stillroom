@@ -32,11 +32,42 @@ def signature(path):
 
 
 def file_hash(path):
-    digest = blake3()
     with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
+        return stream_hash(stream)
+
+
+def stream_hash(stream):
+    digest = blake3()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
     return digest.hexdigest()
+
+
+@contextlib.contextmanager
+def guarded_original(row, *, allow_delete):
+    """Verify bytes from an open handle and deny concurrent writes on Windows."""
+    path = Path(row["path"])
+    if not path.is_file() or reparse(path) or key(path.resolve()) != row["path_key"]:
+        raise ValueError("The file is missing or its path was redirected.")
+    if os.name == "nt":
+        import msvcrt
+        import pywintypes
+        import win32con
+        import win32file
+        share = win32con.FILE_SHARE_READ | (win32con.FILE_SHARE_DELETE if allow_delete else 0)
+        try:
+            handle = win32file.CreateFile(str(path),win32con.GENERIC_READ,share,None,
+                                          win32con.OPEN_EXISTING,win32file.FILE_FLAG_OPEN_REPARSE_POINT,None)
+        except pywintypes.error as error:
+            raise OSError(error.winerror,error.strerror,str(path)) from error
+        stream = os.fdopen(msvcrt.open_osfhandle(handle.Detach(),os.O_RDONLY|os.O_BINARY),"rb")
+    else:
+        stream = path.open("rb")
+    with stream:
+        info = os.fstat(stream.fileno())
+        if (info.st_size,info.st_mtime_ns) != (row["bytes"],row["mtime"]) or not os.path.samestat(path.stat(),info) or stream_hash(stream) != row["hash"]:
+            raise ValueError("A file changed since it was indexed. Review a fresh comparison.")
+        yield path,stream
 
 
 def capture_date(image, fallback):
@@ -57,8 +88,13 @@ def capture_date(image, fallback):
 def rgb_image(source, max_size):
     """Decode the first still frame; keep displayed and recognised pixels upright."""
     if source.format == "JPEG":
-        source.draft("RGB", (max_size, max_size))
-    upright = ImageOps.exif_transpose(source)
+        # draft() uses BOTH dimensions when picking the JPEG decoder's 1/2,
+        # 1/4 or 1/8 scale. A square target unnecessarily fully decodes ordinary
+        # 4:3 phone photos (e.g. 4000x3000 for a 1600px face preview).
+        factor = min(1.0,max_size/max(source.size))
+        source.draft("RGB",tuple(max(1,int(edge*factor)) for edge in source.size))
+    orientation = source.getexif().get(274,1)
+    upright = ImageOps.exif_transpose(source) if orientation in range(2,9) else source
     upright.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
     if "A" in upright.getbands() or "transparency" in upright.info:
         rgba = upright.convert("RGBA")

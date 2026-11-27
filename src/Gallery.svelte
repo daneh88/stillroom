@@ -4,6 +4,7 @@
  import Icon from './Icon.svelte';
  export let query='';
  export let folder='';
+ export let tag='';
  export let person=0;
  export let revision=0;
  export let order:'newest'|'oldest'='newest';
@@ -18,22 +19,22 @@
  type Group={date:string,items:Photo[]};
  function group(items:Photo[],byDay:boolean){const list:Group[]=[];for(const p of items){const date=byDay?p.captured.slice(0,10):'';if(list.at(-1)?.date!==date)list.push({date,items:[]});list[list.length-1].items.push(p)}return list}
  $: groups=group(photos,dates);
- function watch(q:string,f:string,p:number,o:string,r:number){
-  const key=JSON.stringify([q,f,p,o]);const reset=lastKey!==key;lastKey=key;
+ function watch(q:string,f:string,p:number,o:string,t:string,r:number){
+  const key=JSON.stringify([q,f,p,o,t]);const reset=lastKey!==key;lastKey=key;
   if(reset){limit=60;photos=[];total=0;first=true}
   clearTimeout(timer);const request=++serial;
-  timer=setTimeout(()=>load(request,q,f,p,o),reset&&q?180:0);
+  timer=setTimeout(()=>load(request,q,f,p,o,t),reset&&q?180:0);
  }
- async function load(request:number,q:string,f:string,p:number,o:string){
+ async function load(request:number,q:string,f:string,p:number,o:string,t:string,append=false){
   pending=true;
   try{
-    const gathered:Photo[]=[];let found=0;
-    do {const page=await call<Page<Photo>>('photos',{query:q,folder:f||undefined,person:p||undefined,order:o,offset:gathered.length,limit:Math.min(60,limit-gathered.length)});if(request!==serial)return;found=page.total;gathered.push(...page.items);if(!page.items.length)break}while(gathered.length<Math.min(limit,found));
+    const gathered:Photo[]=append?[...photos]:[];let found=0;
+    do {const page=await call<Page<Photo>>('photos',{query:q,folder:f||undefined,person:p||undefined,tag:t||undefined,order:o,offset:gathered.length,limit:Math.min(60,limit-gathered.length)});if(request!==serial)return;found=page.total;gathered.push(...page.items);if(!page.items.length)break}while(gathered.length<Math.min(limit,found));
     if(request===serial){photos=gathered;total=found;err=''}
   }catch(e){if(request===serial){err=String(e);warn(e)}}finally{if(request===serial){pending=false;first=false}}
  }
- function more(){limit+=60;load(++serial,query,folder,person,order)}
- $: watch(query,folder,person,order,revision);
+ function more(){limit+=60;load(++serial,query,folder,person,order,tag,true)}
+ $: watch(query,folder,person,order,tag,revision);
  onDestroy(()=>{++serial;clearTimeout(timer)});
 </script>
 {#if first}

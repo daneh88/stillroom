@@ -2,18 +2,38 @@
 import argparse
 import json
 import sys
+import threading
 
 from catalogue import Catalogue
+from changes import ChangeStream
+from watcher import SourceWatcher
+
+MUTATIONS = {
+    "import": ("folders",), "remove_root": ("photos","folders","people","tags","duplicates"),
+    "pause": (), "resume": (), "rescan": (), "keep_both": ("duplicates",),
+    "recycle": ("photos","folders","people","tags","duplicates"),
+    "bulk_exact_recycle": ("photos","folders","people","tags","duplicates"),
+    "name_person": ("people",), "merge_people": ("people",), "split_face": ("people",),
+}
 
 
 def main():
     parser = argparse.ArgumentParser(description="Stillroom local photo catalogue")
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--models-dir", required=True)
+    parser.add_argument("--events", action="store_true")
     args = parser.parse_args()
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    library = Catalogue(args.data_dir,args.models_dir)
+    output_lock = threading.Lock()
+
+    def write(value):
+        with output_lock:
+            print(json.dumps(value,ensure_ascii=False,separators=(",",":")),flush=True)
+
+    stream = ChangeStream(write) if args.events else None
+    library = Catalogue(args.data_dir,args.models_dir,on_change=stream.mark if stream else None)
+    watcher = SourceWatcher(library) if stream else None
     try:
         for line in sys.stdin:
             request_id = None
@@ -23,13 +43,22 @@ def main():
                 params = message.get("params") or {}
                 if not isinstance(params,dict):
                     raise ValueError("Expected a parameter object.")
-                result = library.request(message["method"],params)
+                method = message["method"]
+                result = library.request(method,params)
+                if watcher and method in ("import","remove_root","rescan"):
+                    watcher.refresh_sources()
+                if stream and method in MUTATIONS:
+                    stream.mark(*MUTATIONS[method])
                 reply = {"id":request_id,"result":result}
             except Exception as error:
                 reply = {"id":request_id,"error":str(error) or type(error).__name__}
-            print(json.dumps(reply,ensure_ascii=False,separators=(",",":")),flush=True)
+            write(reply)
     finally:
+        if watcher:
+            watcher.close()
         library.close()
+        if stream:
+            stream.close()
 
 
 if __name__ == "__main__":

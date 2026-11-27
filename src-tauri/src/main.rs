@@ -6,8 +6,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 const METHODS: &[&str] = &[
@@ -23,6 +24,9 @@ const METHODS: &[&str] = &[
     "duplicates",
     "keep_both",
     "recycle",
+    "bulk_exact_preview",
+    "bulk_exact_recycle",
+    "tags",
     "people",
     "person_faces",
     "name_person",
@@ -33,12 +37,13 @@ const METHODS: &[&str] = &[
 struct Process {
     child: Child,
     input: ChildStdin,
-    output: BufReader<ChildStdout>,
+    replies: Receiver<Value>,
     sequence: u64,
 }
 struct Backend {
     data: PathBuf,
     resources: PathBuf,
+    app: AppHandle,
     process: Mutex<Option<Process>>,
 }
 impl Backend {
@@ -46,7 +51,8 @@ impl Backend {
         let engine = self.resources.join("engine").join("stillroom-engine.exe");
         let models = self.resources.join("models");
         let mut cmd = Command::new(&engine);
-        cmd.arg("--data-dir")
+        cmd.arg("--events")
+            .arg("--data-dir")
             .arg(&self.data)
             .arg("--models-dir")
             .arg(models);
@@ -65,16 +71,15 @@ impl Backend {
             .stdin
             .take()
             .ok_or("Could not open the engine input")?;
-        let output = BufReader::new(
-            child
-                .stdout
-                .take()
-                .ok_or("Could not open the engine output")?,
-        );
+        let output = child
+            .stdout
+            .take()
+            .ok_or("Could not open the engine output")?;
+        let replies = read_worker_output(output, self.app.clone());
         Ok(Process {
             child,
             input,
-            output,
+            replies,
             sequence: 0,
         })
     }
@@ -93,19 +98,17 @@ impl Backend {
         process.sequence += 1;
         let id = process.sequence;
         let encoded = json!({"id":id,"method":method,"params":params});
-        let mut line = String::new();
-        let io = writeln!(process.input, "{encoded}")
+        let reply = writeln!(process.input, "{encoded}")
             .and_then(|_| process.input.flush())
-            .and_then(|_| process.output.read_line(&mut line));
-        if !matches!(io,Ok(n) if n>0) {
+            .ok()
+            .and_then(|_| process.replies.recv().ok());
+        let Some(reply) = reply else {
             if let Some(mut p) = slot.take() {
                 let _ = p.child.kill();
                 let _ = p.child.wait();
             }
             return Err("The photo engine stopped. Check the library status and try again. Details are in engine.log in the application data folder.".into());
-        }
-        let reply: Value = serde_json::from_str(&line)
-            .map_err(|_| "The photo engine returned an invalid response")?;
+        };
         if reply["id"] != id {
             return Err("The photo engine returned an unexpected request identifier".into());
         }
@@ -117,6 +120,24 @@ impl Backend {
         }
         Ok(reply["result"].clone())
     }
+}
+fn read_worker_output(output: ChildStdout, app: AppHandle) -> Receiver<Value> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                break;
+            };
+            if message.get("event").and_then(Value::as_str) == Some("library-changed") {
+                if let Some(payload) = message.get("payload") {
+                    let _ = app.emit("library-changed", payload);
+                }
+            } else if send.send(message).is_err() {
+                break;
+            }
+        }
+    });
+    receive
 }
 #[tauri::command]
 async fn api(
@@ -192,6 +213,30 @@ fn media_path(raw: &str) -> Option<(&'static str, u64)> {
     }
 }
 fn main() {
+    let mut context = tauri::generate_context!();
+    // A separate catalogue has its own single-instance lock. The normal user's
+    // library can keep processing while another isolated profile is opened.
+    if let Some(path) = std::env::var_os("STILLROOM_DATA_DIR").map(PathBuf::from) {
+        if fs::create_dir_all(&path).is_ok() {
+            if let Ok(canonical) = path.canonicalize() {
+                let primary = std::env::var_os("LOCALAPPDATA").and_then(|dir| {
+                    PathBuf::from(dir)
+                        .join(&context.config().identifier)
+                        .canonicalize()
+                        .ok()
+                });
+                if primary.as_ref() != Some(&canonical) {
+                    use std::hash::{DefaultHasher, Hash, Hasher};
+                    let mut hasher = DefaultHasher::new();
+                    canonical.to_string_lossy().to_lowercase().hash(&mut hasher);
+                    context
+                        .config_mut()
+                        .identifier
+                        .push_str(&format!(".p{:016x}", hasher.finish()));
+                }
+            }
+        }
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
@@ -208,6 +253,7 @@ fn main() {
             app.manage(Arc::new(Backend {
                 data,
                 resources: app.path().resource_dir()?,
+                app: app.handle().clone(),
                 process: Mutex::new(None),
             }));
             Ok(())
@@ -237,7 +283,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![api, pick_folder, reveal_photo]);
     builder
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Stillroom could not initialise its desktop window");
 }
 #[cfg(test)]

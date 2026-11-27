@@ -1,4 +1,4 @@
-# Stillroom 1.2
+# Stillroom 1.3
 
 Stillroom is an offline photo library for Windows x64. Browse photos by date, person, physical folder or visual tag. Review exact copies in bulk and compare similar images side by side. The photo files, catalogue, face recognition and automatic tagging stay on your PC.
 
@@ -17,6 +17,12 @@ Open **Local library** at the foot of the sidebar for progress, errors, source r
 - **People** shows named groups and faces that need review. Choose **Name group**, type part of an existing name and select the matching person. Saving the same name with different capitalisation or surrounding spaces also assigns the group to that person. For older libraries with several people who share a name, select the intended suggestion explicitly. Open a person to edit their name, merge groups, or use **Review face matches** and **Separate** to correct an assignment.
 - **Tags** lists locally recognised subjects. Select a tag to see matching photos, or choose a tag from the photo preview. Examples include *Beach*, *Football* and *Dogs*. *Holiday* is marked as a suggestion because travel context is inferred. Some photos receive no tag.
 - **Folders** shows physical directories and filenames. Choose a folder to inspect its contents. The library updates open views when a scan or an edit changes their contents.
+
+## Find more photos of a person
+
+In **People**, open a named person and choose **Find more photos of this person**. The review uses saved face measurements to find possible matches among unnamed faces. Select a face crop to inspect the full photo and its date. **Confirm** adds that face to the person and makes it an example for future imports. **Dismiss** records your choice for that face and person. Other faces in the same picture or unnamed group keep their existing assignments.
+
+Stillroom uses faces already grouped under a name as starting examples when upgrading an older library. Confirming photos from different ages and appearances gives the matcher more examples for that person. Albums following the person update when you confirm a match.
 
 ## Make an album
 
@@ -48,11 +54,12 @@ Run this command in PowerShell from the project directory.
 .\scripts\build-windows.ps1
 ```
 
-The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.2.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.3.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
 
 ## Project files
 
 - [Project and implementation record](docs/PROJECT.md)
+- [1.3 face matching and verification](docs/VERIFICATION-1.3.md)
 - [1.2 release verification](docs/VERIFICATION-1.2.md)
 - [1.1 release verification](docs/VERIFICATION-1.1.md)
 - [Google Photos feature comparison](docs/GOOGLE-PHOTOS.md)

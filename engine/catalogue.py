@@ -407,6 +407,13 @@ class Catalogue:
             return OK
         if method == "people": return faces.people(db)
         if method == "person_faces": return faces.person_faces(db,int(p["id"]))
+        if method == "face_suggestions":
+            db.execute("BEGIN")
+            return faces.find_suggestions(db,p["id"],p.get("limit",24))
+        if method == "review_face_suggestion":
+            with self.files_lock:
+                db.execute("BEGIN IMMEDIATE")
+                return faces.review_suggestion(db,p["id"],p["faceId"],p["sourcePersonId"],p["decision"])
         if method in ("name_person","merge_people","split_face"):
             with self.files_lock:
                 if method == "name_person": result = faces.name_person(db,int(p["id"]),p["name"],on_merge=albums.merge_person)

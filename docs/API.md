@@ -19,6 +19,8 @@ The frontend calls the Tauri command `api` with `{method,params}`. The Rust host
 | `bulk_exact_recycle` | `{token,limit?}` | `{done,total,processed,recycled,skipped,bytes,errors:string[]}` |
 | `people` | `{}` | `[{id,name,faceId,count}]`. An empty name indicates an unnamed group. |
 | `person_faces` | `{id}` | `[{id,photoId}]` |
+| `face_suggestions` | `{id,limit?}` | Ranked candidates for one named person, as `{items:[{faceId,photoId,sourcePersonId,name,captured}],total,exampleCount}`. Each item identifies a particular face in a photo. |
+| `review_face_suggestion` | `{id,faceId,sourcePersonId,decision}` | `{ok:true}`. Use `confirm` to assign that face to this person or `dismiss` to remember the decision for this person. The supplied source group lets the worker detect a stale review. |
 | `name_person` | `{id,name}` | `{ok:true,id}` returns the resulting person ID. Entering an existing unambiguous name merges the group into that person. An ambiguous existing name returns an error. |
 | `merge_people` | `{sourceId,targetId}` | `{ok:true}` |
 | `split_face` | `{faceId}` | `{ok:true}` assigns the face to a new unnamed group. |
@@ -31,6 +33,12 @@ The frontend calls the Tauri command `api` with `{method,params}`. The Rust host
 `Photo` contains `id,name,path,folder,captured,width,height,bytes,format`. Capture time is local ISO date/time. `PhotoTag` contains `name,inferred,score`. The score is a cosine-similarity value. A broad inferred tag such as Holiday expresses a visual suggestion. A named tag filter uses case-insensitive equality. Text queries support substrings in paths, dates, person names and tag names.
 
 Each source in `status.roots` has `id,path,mode,destination,lastError`. Job state is `idle`, `running`, `paused` or `error`. The job also reports `phase,done,total,errors,message`. Progress counts refer to the current phase. The tag upgrade scans cached thumbnails and shares classifications across files with the same content digest.
+
+## Face suggestions
+
+`id` identifies the named person being reviewed. The default result limit is 24 and the maximum is 100. The response gives the total across the library and the number of distinct available reference faces used for this person. Every candidate identifies its current unnamed group. The worker checks eligibility and group membership again within the transaction when saving a decision.
+
+Confirmation moves a single face and adds an individual reference. Dismissals belong to the named person and the measured face. The successful mutation emits a people change, which also updates search and people-based albums. Clients can reissue the ranked query after either decision.
 
 ## Albums
 

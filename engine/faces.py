@@ -12,6 +12,8 @@ import numpy as np
 from PIL import Image
 
 from media import atomic_jpeg
+import face_matching
+from face_matching import MIN_SIMILARITY, find_suggestions, review_suggestion
 
 
 DETECTOR = "face_detection_yunet_2023mar.onnx"
@@ -20,9 +22,6 @@ MODEL_DIGESTS = {
     DETECTOR: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
     RECOGNISER: "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
 }
-# A conservative cosine threshold. Close calls remain separate for manual review.
-MIN_SIMILARITY = 0.52
-MIN_LEAD = 0.035
 
 
 def init_schema(db):
@@ -41,6 +40,7 @@ def init_schema(db):
     )
     for statement in statements:
         db.execute(statement)
+    face_matching.init_schema(db)
 
 
 def _new_person(db):
@@ -53,40 +53,6 @@ def _unit_vector(feature):
     if not np.isfinite(length) or length <= 0:
         raise ValueError("Face recognition produced an invalid feature vector.")
     return vector / length
-
-
-def _representatives(db, photo_id):
-    # Two indexed lookups per group. The first sample anchors the group while
-    # the latest sample accommodates changes in appearance over time.
-    rows = db.execute("""
-        SELECT id,
-            (SELECT embedding FROM faces WHERE person_id = p.id AND photo_id <> ?
-             ORDER BY id ASC LIMIT 1),
-            (SELECT embedding FROM faces WHERE person_id = p.id AND photo_id <> ?
-             ORDER BY id DESC LIMIT 1)
-        FROM people p
-    """, (photo_id, photo_id))
-    ids, vectors = [], []
-    for person_id, first, last in rows:
-        if first is not None:
-            ids.append(person_id)
-            vectors.append((np.frombuffer(first, dtype="<f4"), np.frombuffer(last, dtype="<f4")))
-    return ids, np.asarray(vectors)
-
-
-def _match(vector, ids, vectors, used_people):
-    if not ids:
-        return None
-    scores = (vectors @ vector).max(axis=1)
-    for index, person_id in enumerate(ids):
-        if person_id in used_people:
-            scores[index] = -1
-    best = int(np.argmax(scores))
-    score = scores[best]
-    if score < MIN_SIMILARITY:
-        return None
-    scores[best] = -1
-    return ids[best] if score - scores.max() >= MIN_LEAD else None
 
 
 def _overlap(a, b):
@@ -106,6 +72,15 @@ class FaceEngine:
         self.detector = None
         self.recogniser = None
         self.lock = Lock()
+        self.profile_revision = None
+        self.profiles = None
+
+    def named_profiles(self, db):
+        revision = db.execute("SELECT revision FROM face_profile_state WHERE id=1").fetchone()[0]
+        if revision != self.profile_revision:
+            self.profiles = face_matching.NamedProfiles(db)
+            self.profile_revision = revision
+        return self.profiles
 
     def _load_models(self):
         if self.recogniser is not None:
@@ -196,9 +171,14 @@ class FaceEngine:
                           (peer[0],)).fetchall()
         if any(not (self.crop_dir / f"{row[0]}.jpg").is_file() for row in rows):
             return False
+        used_people = set()
         for row in rows:
+            owner, denied = face_matching.copy_assignment(db,content_hash,row,used_people)
+            person_id = owner or _new_person(db)
+            used_people.add(person_id)
             face_id = db.execute("INSERT INTO faces(photo_id,person_id,embedding,x,y,w,h) "
-                                 "VALUES(?,?,?,?,?,?,?)", (photo_id,*row[1:])).lastrowid
+                                 "VALUES(?,?,?,?,?,?,?)", (photo_id,person_id,*row[2:])).lastrowid
+            db.executemany("INSERT INTO face_dismissals VALUES(?,?)",((pid,face_id) for pid in denied))
             source = self.crop_dir / f"{row[0]}.jpg"
             staged = self.crop_dir / (uuid4().hex + ".tmp")
             try:
@@ -239,7 +219,9 @@ class FaceEngine:
                     retained[index] = previous.pop(i)
         for old_face in previous:
             db.execute("DELETE FROM faces WHERE id = ?", (old_face[0],))
-        representatives = _representatives(db, photo_id) if len(retained) < len(detections) else ([], [])
+        if len(retained)<len(detections):
+            named = self.named_profiles(db)
+            unnamed = face_matching.unnamed_representatives(db,photo_id)
         used_people = {row[1] for row in retained.values()}
         for index, (box, vector) in enumerate(detections):
             if index in retained:
@@ -247,7 +229,7 @@ class FaceEngine:
                 db.execute("UPDATE faces SET embedding=?, x=?, y=?, w=?, h=? WHERE id=?",
                            (vector.tobytes(), *box, face_id))
             else:
-                person_id = _match(vector, *representatives, used_people) or _new_person(db)
+                person_id = face_matching.match_import(db,vector,named,unnamed,used_people,photo_id) or _new_person(db)
                 used_people.add(person_id)
                 face_id = db.execute(
                     "INSERT INTO faces(photo_id,person_id,embedding,x,y,w,h) VALUES(?,?,?,?,?,?,?)",
@@ -304,6 +286,8 @@ def name_person(db, person_id, name, on_merge=None):
             merge_people(db,person_id,matches[0],on_merge=on_merge)
             return {"ok":True,"id":matches[0]}
     db.execute("UPDATE people SET name=? WHERE id=?", (name,person_id))
+    if name and not current[0]:
+        face_matching.mark_group(db,person_id)
     return {"ok": True, "id":person_id}
 
 
@@ -312,7 +296,13 @@ def merge_people(db, source_id, target_id, on_merge=None):
         "SELECT count(*) FROM people WHERE id IN (?,?)", (source_id, target_id)
     ).fetchone()[0] != 2:
         raise ValueError("Choose two different existing people to merge.")
+    if db.execute("SELECT name FROM people WHERE id=?", (target_id,)).fetchone()[0]:
+        face_matching.mark_group(db,source_id)
+    db.execute("INSERT OR IGNORE INTO face_dismissals SELECT ?,face_id FROM face_dismissals WHERE person_id=?",
+               (target_id,source_id))
     db.execute("UPDATE faces SET person_id=? WHERE person_id=?", (target_id, source_id))
+    db.execute("DELETE FROM face_dismissals WHERE person_id=? AND face_id IN (SELECT id FROM faces WHERE person_id=?)",
+               (target_id,target_id))
     if on_merge:
         on_merge(db,source_id,target_id)
     db.execute("DELETE FROM people WHERE id=?", (source_id,))
@@ -320,10 +310,14 @@ def merge_people(db, source_id, target_id, on_merge=None):
 
 
 def split_face(db, face_id):
-    found = db.execute("SELECT person_id FROM faces WHERE id=?", (face_id,)).fetchone()
+    found = db.execute("SELECT f.person_id,p.name FROM faces f JOIN people p ON p.id=f.person_id WHERE f.id=?",
+                       (face_id,)).fetchone()
     if not found:
         raise ValueError("Face no longer exists.")
     person_id = _new_person(db)
+    if found[1]:
+        db.execute("INSERT OR IGNORE INTO face_dismissals VALUES(?,?)",(found[0],face_id))
+    db.execute("DELETE FROM face_examples WHERE face_id=?", (face_id,))
     db.execute("UPDATE faces SET person_id=? WHERE id=?", (person_id, face_id))
     db.execute("DELETE FROM people WHERE id=? AND NOT EXISTS "
                "(SELECT 1 FROM faces WHERE person_id=people.id)", (found[0],))

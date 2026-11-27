@@ -395,16 +395,16 @@ async function main() {
     await fs.copyFile(path.join(portraits,'indoors.jpg'),path.join(first,'first-portrait.jpg'));
     await fs.copyFile(path.join(portraits,'outdoors.jpg'),path.join(second,'later-portrait.jpg'));
     await fs.copyFile(path.join(portraits,'beach.jpg'),path.join(second,'another-person.jpg'));
-    const importPortraits = async folder => {
-      await app.ready(folder===first?'document.querySelector(".welcome")':'document.querySelector(".photo-tile")');
+    const importPortraits = async (folder,expected) => {
+      await app.ready('document.querySelector(".welcome,.photo-tile")');
       await app.click('[data-import=open]');
       await app.focusText('input[name=source]',folder);
       await app.button('Index folder');
       await closeDialog();
-      await waitFor(async()=>{const s=await app.api('status');return s.job.state==='idle' && s.total===(folder===first?1:3);},'portrait import',90000);
+      await waitFor(async()=>{const s=await app.api('status');return s.job.state==='idle' && s.total===expected && !s.job.errors;},'portrait import',90000);
     };
     app=await launch(exe,family);
-    await importPortraits(first);
+    await importPortraits(first,1);
     await nav('people');
     const [firstGroup]=await groups();
     await app.clickWhere(unknownCard(firstGroup.faceId),'first portrait');
@@ -448,7 +448,7 @@ async function main() {
     await nav('albums');
     await openAlbum(albumName);
     await expectAlbum(albumName,['first-portrait.jpg']);
-    await importPortraits(second);
+    await importPortraits(second,3);
     await expectAlbum(albumName,['first-portrait.jpg','later-portrait.jpg']);
     pass('The open album acquires a new matching portrait from the second import and excludes the unrelated face without a reload.');
     await nav('people');
@@ -546,6 +546,77 @@ async function main() {
     }
     assert.deepEqual(app.failures,[]);
     pass('Deleting the disposable people album leaves the other album, all three timeline photos and their original file contents intact.');
+    await app.close();app=null;
+
+    // A separate collection exercises the complete face-review path using
+    // natural SFace results from generated portraits. No database rows are seeded.
+    const reviewProfile=path.join(scratch,'Face suggestions');
+    execFileSync(interpreter||'python',[path.join(__dirname,'smoke-fixtures.py'),'--face-review',reviewProfile],{windowsHide:true});
+    app=await launch(exe,reviewProfile);
+    await importPortraits(path.join(reviewProfile,'First'),1);
+    await nav('people');
+    const [originalGroup]=await groups();
+    await app.clickWhere(unknownCard(originalGroup.faceId),'original portrait to name');
+    await app.button('Name person');
+    await app.focusText('dialog input','Jo');
+    await app.button('Save name');
+    await closeDialog();
+    const reviewAlbum='Jo’s portraits';
+    await nav('albums');
+    await app.button('New album');
+    await app.focusText('input[name=albumName]',reviewAlbum);
+    await chooseJo();
+    await app.button('Create album');
+    await closeDialog();
+    await expectAlbum(reviewAlbum,['named-portrait.jpg']);
+    await importPortraits(path.join(reviewProfile,'Review'),3);
+    await expectAlbum(reviewAlbum,['named-portrait.jpg']);
+    const pair=(await groups()).find(p=>!p.name&&p.count===2);
+    assert.ok(pair,'Both uncertain portraits initially belong to one unnamed group');
+    const records=await app.api('photos');
+    const photoId = file => records.items.find(p=>p.name===file).id;
+    const showSuggestions=async()=>{
+      await nav('people');
+      await app.clickWhere('Array.from(document.querySelectorAll(".person-card")).find(b=>b.innerText.includes("Jo"))','named group Jo');
+      await app.button('Find more photos of this person');
+      await app.ready('document.querySelector("[data-face-suggestions]")');
+    };
+    const reviewCard = file => 'article[data-face-id][data-photo-id="'+photoId(file)+'"]';
+    await showSuggestions();
+    await app.ready('document.querySelectorAll("article[data-face-id]").length===2');
+    await screenshot('face-suggestions','article[data-face-id] img');
+    await app.click('[aria-label="Open full photo small-print.jpg"]');
+    await app.ready('document.querySelector("dialog[open]")?.innerText.includes("small-print.jpg") && document.querySelector("dialog img")?.naturalWidth>0');
+    await app.click('[aria-label="Close preview"]');
+    await closeDialog();
+    await app.click(reviewCard('small-print.jpg')+' button','Confirm');
+    await app.ready('!document.querySelector('+quote(reviewCard('small-print.jpg'))+') && document.querySelector('+quote(reviewCard('faded-print.jpg'))+')');
+    assert.equal((await named('Jo')).count,2);
+    assert.deepEqual((await app.api('person_faces',{id:pair.id})).map(f=>f.photoId),[photoId('faded-print.jpg')]);
+    pass('Face review found two uncertain portraits, opened the full photo and confirmed only the selected face from their unnamed group.');
+    await app.click(reviewCard('faded-print.jpg')+' button','Dismiss');
+    await app.ready('document.querySelector("[data-face-suggestions]")?.innerText.includes("No suggestions right now")');
+    assert.deepEqual(app.failures,[]);
+    await app.close();app=null;
+    app=await launch(exe,reviewProfile);
+    await app.ready('document.querySelector(".photo-tile")');
+    await showSuggestions();
+    await app.ready('document.querySelector("[data-face-suggestions]")?.innerText.includes("No suggestions right now")');
+    assert.equal((await named('Jo')).count,2);
+    assert.equal((await app.api('person_faces',{id:pair.id})).length,1);
+    await nav('albums');
+    await openAlbum(reviewAlbum);
+    await expectAlbum(reviewAlbum,['named-portrait.jpg','small-print.jpg']);
+    pass('Confirmation updates the automatic album and persists across restart. The dismissed face stays unnamed and outside Jo’s suggestions.');
+    // This high-confidence import becomes the latest face in the named group.
+    // The final print matches neither the first nor the latest face strongly.
+    await importPortraits(path.join(reviewProfile,'Interim'),4);
+    await expectAlbum(reviewAlbum,['named-portrait.jpg','small-print.jpg','outdoor-portrait.jpg']);
+    await importPortraits(path.join(reviewProfile,'Later'),5);
+    await expectAlbum(reviewAlbum,['named-portrait.jpg','small-print.jpg','outdoor-portrait.jpg','later-print.jpg']);
+    assert.equal((await named('Jo')).count,4);
+    assert.deepEqual(app.failures,[]);
+    pass('A new import too dissimilar to both first and latest group portraits matches the earlier confirmed example and appears live in the album.');
     log.passed=true;
   } catch (err) {
     log.passed=false;log.error=String(err.stack||err);

@@ -35,6 +35,8 @@ const METHODS: &[&str] = &[
     "tags",
     "people",
     "person_faces",
+    "face_suggestions",
+    "review_face_suggestion",
     "name_person",
     "merge_people",
     "split_face",

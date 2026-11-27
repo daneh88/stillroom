@@ -35,4 +35,6 @@ On 27 November 2026 the 1.1 production frontend passed type checks and built wit
 
 Version 1.2 adds albums. SQLite stores each album’s chosen people, manually added photos and explicit removals. Membership follows current face assignments, including after a person is merged. The album grid listens for photo, people and album changes. [1.2 release verification](VERIFICATION-1.2.md)
 
+Version 1.3 adds a review of unnamed faces from a named person’s page. Existing named groups provide the starting examples. Confirmed suggestions supply additional examples for future imports. [1.3 face matching and verification](VERIFICATION-1.3.md)
+
 The comparison records features implemented in Stillroom and ideas for future releases. [Feature comparison](GOOGLE-PHOTOS.md)

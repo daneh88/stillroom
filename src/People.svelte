@@ -3,11 +3,13 @@
  import {call,media,countLabel,explain,type Person,type Face,type Warn,type Inspect} from './api';
  import Modal from './Modal.svelte';
  import Gallery from './Gallery.svelte';
+ import FaceSuggestions from './FaceSuggestions.svelte';
  import Icon from './Icon.svelte';
  export let revision:number;
  export let inspect:Inspect;
  export let warn:Warn;
  let people:Person[]=[],selected=0,faces:Face[]=[],modal:''|'name'|'merge'|'split'='',editing:Person|undefined,target=0,split=0,name='',busy=false,formError='',loading=true,version=0,faceVersion=0,faceLimit=36,groupLimit=36;
+ let reviewing=false;
  $: named=people.filter(p=>p.name);
  $: unknown=people.filter(p=>!p.name);
  $: current=people.find(p=>p.id===selected);
@@ -22,7 +24,7 @@
  }
  $: refresh(revision);
  $: loadFaces(selected,revision);
- function detail(p:Person){selected=p.id;faceLimit=36;faces=[]}
+ function detail(p:Person){reviewing=false;selected=p.id;faceLimit=36;faces=[]}
  function edit(p:Person,mode:'name'|'merge'){editing=p;name=p.name||'';target=0;formError='';modal=mode}
  function separate(id:number){split=id;formError='';modal='split'}
  function selectMerged(sourceId:number,targetId:number){
@@ -50,9 +52,11 @@
  }
  onDestroy(()=>{version++;faceVersion++});
 </script>
-{#if current}
+{#if current?.name&&reviewing}
+ {#key current.id}<FaceSuggestions person={current} {revision} {inspect} back={()=>reviewing=false}/>{/key}
+{:else if current}
  <button class="back-link" on:click={()=>selected=0}><Icon name="back" size={15}/>All people</button>
- <header class="page-head person-detail"><img class="person-avatar" src={media('face',current.faceId)} alt=""/><div><h1>{current.name||'Unnamed person'}</h1><p>{countLabel(current.count,'photo')}</p></div><div class="button-row"><button class="soft-btn" on:click={()=>edit(current!, 'name')}><Icon name="edit" size={15}/>{current.name?'Edit name':'Name person'}</button>{#if people.length>1}<button class="soft-btn" on:click={()=>edit(current!,'merge')}><Icon name="merge" size={15}/>Merge</button>{/if}</div></header>
+ <header class="page-head person-detail"><img class="person-avatar" src={media('face',current.faceId)} alt=""/><div><h1>{current.name||'Unnamed person'}</h1><p>{countLabel(current.count,'photo')}</p></div><div class="button-row">{#if current.name}<button class="primary-btn" on:click={()=>reviewing=true}><Icon name="search" size={15}/>Find more photos of this person</button>{/if}<button class="soft-btn" on:click={()=>edit(current!, 'name')}><Icon name="edit" size={15}/>{current.name?'Edit name':'Name person'}</button>{#if people.length>1}<button class="soft-btn" on:click={()=>edit(current!,'merge')}><Icon name="merge" size={15}/>Merge</button>{/if}</div></header>
  <details class="face-review"><summary>Review face matches <span>{faces.length}</span></summary>
   <p>Open the original photo to inspect a match. Separate a face to start a new group.</p>
   <div class="face-strip">{#each faces.slice(0,faceLimit) as f (f.id)}<div><button class="face-thumb" aria-label="Open original photo" title="Open original photo" on:click={()=>inspect(f.photoId)}><img src={media('face',f.id)} alt="" loading="lazy"/></button>{#if faces.length>1}<button class="text-btn" on:click={()=>separate(f.id)}>Separate</button>{/if}</div>{/each}</div>
@@ -71,6 +75,12 @@
  {/each}</div></section>{/if}
  {#if Math.max(named.length,unknown.length)>groupLimit}<div class="more"><button class="soft-btn" on:click={()=>groupLimit+=36}>Show more people</button></div>{/if}
 {/if}
+<style>
+ .person-detail{flex-wrap:wrap}
+ .person-detail>div:first-of-type{max-width:100%;min-width:0;overflow-wrap:anywhere}
+ .person-detail .button-row{flex-wrap:wrap}
+ @media(max-width:980px){.person-detail .button-row{margin-left:0}}
+</style>
 {#if modal}
  <Modal title={modal==='name'?'Name person':modal==='merge'?'Merge people':'Separate face'} close={()=>{if(!busy)modal=''}}>
   <form class="modal-body" on:submit|preventDefault={()=>save()}>

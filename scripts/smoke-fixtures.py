@@ -4,7 +4,33 @@ import shutil
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageOps
+
+
+def make_face_review(destination):
+    """Build a borderline pair and a later portrait from the synthetic fixtures.
+
+    The real face encoder puts both uncertain portraits closer to each other
+    than to the original. The later variant is only an automatic match once
+    the sharper of these two examples has been confirmed.
+    """
+    portraits = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "faces"
+    destination = Path(destination)
+    first, review, interim, later = (destination / name for name in ("First", "Review", "Interim", "Later"))
+    for folder in (first, review, interim, later):
+        folder.mkdir(parents=True, exist_ok=False)
+    shutil.copyfile(portraits / "indoors.jpg", first / "named-portrait.jpg")
+    shutil.copyfile(portraits / "outdoors.jpg", interim / "outdoor-portrait.jpg")
+    with Image.open(portraits / "outdoors.jpg") as source:
+        mirrored = ImageOps.mirror(source.convert("RGB"))
+        for path, side, angle, contrast in (
+            (review / "small-print.jpg", 80, 15, 1),
+            (review / "faded-print.jpg", 100, 25, 0.55),
+            (later / "later-print.jpg", 80, 25, 1),
+        ):
+            photo = mirrored.resize((side, side)).rotate(
+                angle, Image.Resampling.BICUBIC, fillcolor=(153, 156, 129))
+            ImageEnhance.Contrast(photo).enhance(contrast).save(path, quality=88)
 
 
 def main(destination):
@@ -41,4 +67,7 @@ def main(destination):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1] == "--face-review":
+        make_face_review(sys.argv[2])
+    else:
+        main(sys.argv[1])

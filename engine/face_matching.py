@@ -4,6 +4,7 @@ from typing import NamedTuple
 
 import numpy as np
 import people_review
+import supporting_examples
 
 
 MIN_SIMILARITY = 0.52
@@ -175,6 +176,7 @@ class ReviewMatch(NamedTuple):
     strong: bool
     score: float
     row: tuple
+    supporting: tuple = ()
 
 
 ELIGIBLE_UNNAMED = f""" FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id JOIN people p ON p.id=f.person_id
@@ -182,7 +184,7 @@ ELIGIBLE_UNNAMED = f""" FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_i
     AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id) AND {CURRENT_FACE_SCAN}"""
 
 
-def review_candidates(db, profiles, *, target=None, face_ids=None, include_weaker=False):
+def review_candidates(db, profiles, *, target=None, face_ids=None, include_weaker=False, with_support=False):
     """Stream both tiers for a target or rescan, and just clear winners for the badge."""
     if not profiles.ids:
         return
@@ -192,7 +194,9 @@ def review_candidates(db, profiles, *, target=None, face_ids=None, include_weake
         JOIN faces f ON f.id=d.face_id""")}
     dismissed_photos = {tuple(row) for row in db.execute(
         "SELECT content_hash,person_id FROM photo_match_dismissals")}
-    sql = "SELECT f.id,f.photo_id,f.person_id,ph.name,ph.captured,f.embedding,ph.hash" + ELIGIBLE_UNNAMED
+    support = supporting_examples.SupportingExamples(db,CURRENT_FACE_SCAN) if with_support else None
+    sql = "SELECT f.id,f.photo_id,f.person_id,ph.name,ph.captured,f.embedding,ph.hash"
+    sql += (",ph.phash" if with_support else "") + ELIGIBLE_UNNAMED
     if face_ids is not None:
         sql += " AND f.id IN (" + ",".join("?" for _ in face_ids) + ")"
     cursor = db.execute(sql,face_ids or ())
@@ -219,17 +223,54 @@ def review_candidates(db, profiles, *, target=None, face_ids=None, include_weake
             row = rows[i]
             if ((row[1],person) not in occupied and (person,row[5]) not in dismissed
                     and (row[6],person) not in dismissed_photos):
-                yield ReviewMatch(person,bool(clear[i] and winners[i]==j),float(scores[i,j]),row)
+                winner = winners[i]==j
+                strong = bool(clear[i] and winner)
+                examples = ()
+                if (support and winner and not strong and best[i]>=supporting_examples.MIN_SCORES[0]
+                        and best[i]-runner_up[i]>=supporting_examples.MIN_LEAD):
+                    examples = support.find(person,vectors[i],row[6],row[7],float(runner_up[i]))
+                yield ReviewMatch(person,strong,float(scores[i,j]),row[:7] if with_support else row,examples)
 
 
-def _rank(db, person_id, face_id=None):
+def contradicted_faces(db, person_id, matches):
+    """Find candidates closer to an independently rejected face for this name."""
+    if not matches:
+        return set()
+    references = db.execute(f"""SELECT DISTINCT f.embedding, ph.hash FROM face_dismissals d
+        JOIN unignored_faces f ON f.id=d.face_id JOIN photos ph ON ph.id=f.photo_id
+        WHERE d.person_id=? AND f.person_id<>d.person_id AND ph.available=1
+        AND length(f.embedding)>0 AND {CURRENT_FACE_SCAN}
+        AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=f.person_id)""", (person_id,)).fetchall()
+    if not references:
+        return set()
+    vectors = np.stack([np.frombuffer(embedding,dtype="<f4") for embedding,_ in references])
+    by_hash = {}
+    for index,(_,digest) in enumerate(references):
+        by_hash.setdefault(digest,[]).append(index)
+    contradicted = set()
+    for start in range(0,len(matches),128):
+        batch = matches[start:start+128]
+        candidates = np.stack([np.frombuffer(match.row[5],dtype="<f4") for match in batch])
+        similarities = candidates @ vectors.T
+        for match,scores in zip(batch,similarities):
+            # Two faces in one original (or its byte-identical copies) do not
+            # provide independent evidence about the person in that picture.
+            if same_source := by_hash.get(match.row[6]):
+                scores[same_source] = -np.inf
+            best_negative = scores.max()
+            if best_negative >= MIN_SIMILARITY and best_negative-match.score >= MIN_LEAD:
+                contradicted.add(match.row[0])
+    return contradicted
+
+
+def _rank(db, person_id, face_id=None, *, with_support=False):
     _require_named(db,person_id)
     profiles = NamedProfiles(db)
     if person_id not in profiles.ids:
         return [], 0
     index = profiles.ids.index(person_id)
     ids = None if face_id is None else [face_id]
-    ranked = sorted(review_candidates(db,profiles,target=index,face_ids=ids),
+    ranked = sorted(review_candidates(db,profiles,target=index,face_ids=ids,with_support=with_support),
                     key=lambda m:(-m.score,m.row[0]))
     return ranked, profiles.reference_count(index)
 
@@ -241,29 +282,45 @@ def find_suggestions(db, person_id, limit=16, *, strength="strong", new_first=Fa
         raise ValueError("Choose a positive number of suggestions.")
     if type(offset) is not int or offset<0:
         raise ValueError("Choose a valid suggestion page.")
-    if strength not in ("strong","weaker"):
-        raise ValueError("Choose strong or weaker matches.")
+    if strength not in ("strong","weaker","supported"):
+        raise ValueError("Choose strong, supported or weaker matches.")
     if type(new_first) is not bool:
         raise ValueError("Choose a valid suggestion order.")
     if (not isinstance(retain_face_ids, (list, tuple)) or len(retain_face_ids) > MAX_SUGGESTIONS or
             any(type(face_id) is not int or not 0 < face_id <= 2**63 - 1 for face_id in retain_face_ids)):
         raise ValueError("Choose the suggested faces shown on this page.")
-    ranked, count = _rank(db,person_id)
+    ranked, count = _rank(db,person_id,with_support=strength=="supported")
     strong_total = sum(m.strong for m in ranked)
     weaker_total = len(ranked)-strong_total
-    page = [m for m in ranked if m.strong==(strength=="strong")]
+    if strength=="supported":
+        page = supported_matches(db,person_id,[m for m in ranked if m.supporting])
+    else:
+        page = [m for m in ranked if m.strong==(strength=="strong")]
     if new_first:
         retained = {face: index for index, face in enumerate(dict.fromkeys(retain_face_ids))}
         seen = {row[0] for row in db.execute("SELECT face_id FROM face_suggestion_seen WHERE person_id=?",
                                              (person_id,))}
         page.sort(key=lambda m:retained.get(m.row[0],len(retained)+(m.row[0] in seen)))
+    if strength=="weaker":
+        contradicted = contradicted_faces(db,person_id,page)
+        page.sort(key=lambda m:m.row[0] in contradicted)
     items = []
     for match in page[offset:offset+min(limit,MAX_SUGGESTIONS)]:
         face,photo,source,name,captured,_,digest = match.row
         items.append(dict(faceId=face,photoId=photo,sourcePersonId=source,name=name,captured=captured,
                           strength=strength,photoHash=digest))
-    return {"items":items,"total":len(page),"exampleCount":count,"strongTotal":strong_total,
-            "weakerTotal":weaker_total}
+        if match.supporting:
+            items[-1]["supportingExamples"] = [dict(faceId=f,photoId=p) for f,p in match.supporting]
+    result = {"items":items,"total":len(page),"exampleCount":count,"strongTotal":strong_total,
+              "weakerTotal":weaker_total}
+    if strength=="supported":
+        result["supportedTotal"] = len(page)
+    return result
+
+
+def supported_matches(db,person_id,matches):
+    contradicted = contradicted_faces(db,person_id,matches)
+    return [m for m in matches if m.row[0] not in contradicted]
 
 
 def confirm_faces(db, person_id, assignments):

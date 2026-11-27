@@ -4,7 +4,7 @@
  import Modal from './Modal.svelte';
  import Icon from './Icon.svelte';
  export let id:number, revision:number, close:()=>void;
- interface Face {faceId:number;personId:number;name:string;hidden:boolean;manual:boolean;box:number[]}
+ interface Face {faceId:number;personId:number;name:string;hidden:boolean;manual:boolean;canConfirmExample:boolean;box:number[]}
  let faces:Face[]=[], people:Person[]=[], selected=0, adding=false, name='', target=0, error='', message='';
  let generation=0, busy=false, ready=false, x=0.5, y=0.5, size=24, aspect=1;
  $: current=faces.find(f=>f.faceId===selected);
@@ -35,13 +35,14 @@
    event.preventDefault();event.stopPropagation();
  }
  function measure(event:Event){const img=event.currentTarget as HTMLImageElement;aspect=img.naturalWidth/img.naturalHeight}
- async function save(remove=false){
+ async function save(action:'assign'|'remove'|'example'='assign'){
    if(busy||(!adding&&!current))return;
    busy=true;error='';message='';
    try{
      if(adding)await call('add_manual_face',{id,box,targetId:target,name});
-     else if(current)await call('correct_photo_face',{id,faceId:current.faceId,sourceId:current.personId,targetId:target,name,remove});
-     choose(0);message=remove?'Name removed.':'Person saved.';await load(id,revision);
+     else if(current)await call('correct_photo_face',{id,faceId:current.faceId,sourceId:current.personId,
+       targetId:action==='example'?current.personId:target,name,remove:action==='remove'});
+     choose(0);message=action==='example'?'Face saved as a recognition example.':action==='remove'?'Name removed.':'Person saved.';await load(id,revision);
    }catch(e){error=explain(e)}finally{busy=false}
  }
  onDestroy(()=>++generation);
@@ -66,13 +67,19 @@
     </button></div>
     <label class="size">Frame size <input type="range" min="3" max="90" bind:value={size} disabled={busy}/></label>
    {/if}
+   {#if current?.canConfirmExample}
+    <div class="confirm-example">
+     <span>Confirm this face to use it in matches supported by examples.</span>
+     <button class="soft-btn" data-confirm-recognition-example disabled={busy} on:click={()=>save('example')}>Confirm this is {current.name}</button>
+    </div>
+   {/if}
    {#if current||adding}
     <form class="choose-name" on:submit|preventDefault={()=>save()}>
      <label class="form-field">Assign to<select bind:value={target} disabled={busy}>
       <option value={0}>Enter a name</option>{#each people as person}<option value={person.id}>{person.name}</option>{/each}
      </select></label>
      {#if !target}<label class="form-field">Name<input bind:value={name} maxlength="200" autocomplete="off" disabled={busy} placeholder="Existing or new name"/></label>{/if}
-     <div class="modal-actions">{#if current?.name}<button class="text-btn" type="button" disabled={busy} on:click={()=>save(true)}>Remove name</button>{/if}
+     <div class="modal-actions">{#if current?.name}<button class="text-btn" type="button" disabled={busy} on:click={()=>save('remove')}>Remove name</button>{/if}
       <button class="soft-btn" type="button" disabled={busy} on:click={()=>choose(0)}>Cancel</button>
       <button class="primary-btn" type="submit" disabled={busy||(!target&&!name.trim())}>Save person</button></div>
     </form>
@@ -88,6 +95,7 @@
  .face-choices button.selected{outline:2px solid var(--green)}
  .face-choices img{width:38px;height:38px;border-radius:4px;object-fit:cover}
  .add-face,.choose-name{margin-top:14px}.choose-name{display:grid;gap:12px}
+ .confirm-example{margin:14px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
  .box-stage{text-align:center}.box-photo{display:inline-block;max-width:100%;position:relative;padding:0;border:0;cursor:crosshair;line-height:0}
  .box-photo img{display:block;max-width:100%;max-height:30vh;pointer-events:none}
  .box-photo span{position:absolute;border:2px solid white;box-shadow:0 0 0 2px #214539;pointer-events:none}

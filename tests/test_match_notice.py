@@ -21,6 +21,41 @@ def vector(*coordinates):
 
 
 class MatchNoticeTests(unittest.TestCase):
+    def test_individual_rejection_reorders_weaker_faces_without_hiding_them(self):
+        other_group = self.db.execute("INSERT INTO people DEFAULT VALUES").lastrowid
+        rejected = self.face(other_group,vector((0,.49),(2,.84),(3,.24)))
+        similar = self.face(self.unknown,vector((0,.48),(2,.88)))
+        other = self.face(self.unknown,vector((0,.44),(4,.9)))
+        strong = self.face(self.unknown,vector((0,.75),(2,.66)))
+        self.db.execute("UPDATE photos SET hash='photo-'||id")
+        photo = self.db.execute("SELECT photo_id FROM faces WHERE id=?",(rejected,)).fetchone()[0]
+        def weaker_ids():
+            return [item["faceId"] for item in faces.find_suggestions(
+                self.db,self.alex,strength="weaker")["items"]]
+        faces.review_suggestion(self.db,self.alex,rejected,other_group,"dismiss")
+        self.assertEqual(weaker_ids(),[other,similar])
+        self.assertEqual(faces.find_suggestions(self.db,self.alex)["items"][0]["faceId"],strong)
+        self.assertEqual(match_notice.summary(self.db)["totalPending"],1)
+
+        # Global/other-person decisions and the same original do not teach an
+        # additional negative example for the named person.
+        for sql,args in (
+            ("UPDATE photos SET available=0 WHERE id=?",(photo,)),
+            ("INSERT INTO face_scans VALUES(?,'replaced-bytes')",(photo,)),
+            ("INSERT INTO ignored_faces VALUES(?)",(rejected,)),
+            ("INSERT INTO hidden_people VALUES(?)",(other_group,)),
+            ("UPDATE photos SET hash=(SELECT hash FROM photos WHERE id=(SELECT photo_id FROM faces WHERE id=?)) WHERE id=?",(similar,photo)),
+        ):
+            with self.subTest(sql=sql):
+                self.db.execute("SAVEPOINT changed")
+                self.db.execute(sql,args)
+                self.assertEqual(weaker_ids(),[similar,other])
+                self.db.execute("ROLLBACK TO changed")
+                self.db.execute("RELEASE changed")
+        self.db.execute("UPDATE face_dismissals SET person_id=? WHERE face_id=?",(self.robin,rejected))
+        self.db.execute("INSERT INTO photo_match_dismissals VALUES(?,?,?)",("photo-"+str(photo),self.alex,"token"))
+        self.assertEqual(weaker_ids(),[similar,other])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -28,7 +63,7 @@ class MatchNoticeTests(unittest.TestCase):
         self.db = self.connect()
         self.addCleanup(lambda:self.db.close())
         self.db.execute("CREATE TABLE photos(id INTEGER PRIMARY KEY,available INTEGER DEFAULT 1,hash TEXT DEFAULT 'test',"
-                        "name TEXT DEFAULT 'face.jpg',captured TEXT DEFAULT '2025-01-01')")
+                        "name TEXT DEFAULT 'face.jpg',captured TEXT DEFAULT '2025-01-01',phash TEXT)")
         faces.init_schema(self.db)
         self.alex = self.named("Alex",0)
         self.robin = self.named("Robin",1)
@@ -142,19 +177,19 @@ class MatchNoticeTests(unittest.TestCase):
         writes = self.db.total_changes
         report = match_notice.rescan(self.db)
         self.assertEqual(report,dict(scannedFaces=7,scannedPhotos=6,namedProfiles=2,strongTotal=1,weakerTotal=2,
-            totalNew=0,people=[dict(id=self.alex,strongCount=1,weakerCount=1,newCount=0),
-                               dict(id=self.robin,strongCount=0,weakerCount=1,newCount=0)]))
+            supportedTotal=0,totalNew=0,people=[dict(id=self.alex,strongCount=1,weakerCount=1,supportedCount=0,newCount=0),
+                               dict(id=self.robin,strongCount=0,weakerCount=1,supportedCount=0,newCount=0)]))
         self.assertEqual(self.db.total_changes,writes)
         pat = self.named("Pat",2)
         next_report = match_notice.rescan(self.db)
         self.assertEqual(next_report["namedProfiles"],3)
-        self.assertEqual(next_report["people"],report["people"]+[dict(id=pat,strongCount=1,weakerCount=0,newCount=1)])
+        self.assertEqual(next_report["people"],report["people"]+[dict(id=pat,strongCount=1,weakerCount=0,supportedCount=0,newCount=1)])
         self.assertEqual(next_report["totalNew"],1)
         self.assertEqual(match_notice.summary(self.db)["totalNew"],1)
         self.db.execute("DELETE FROM face_examples")
         empty = match_notice.rescan(self.db)
         self.assertEqual(empty,dict(scannedFaces=0,scannedPhotos=0,namedProfiles=0,strongTotal=0,
-                                    weakerTotal=0,totalNew=0,people=[]))
+                                    weakerTotal=0,supportedTotal=0,totalNew=0,people=[]))
 
     def test_rescan_weaker_results_are_reviewable_beyond_one_hundred(self):
         ids = [self.face(self.unknown,vector((0,1),(1,1))) for _ in range(116)]
@@ -167,6 +202,63 @@ class MatchNoticeTests(unittest.TestCase):
         for invalid in (-1,True,1.5):
             with self.subTest(offset=invalid),self.assertRaises(ValueError):
                 faces.find_suggestions(self.db,self.alex,strength="weaker",offset=invalid)
+
+    def test_supported_review_needs_three_independent_confirmed_photos(self):
+        def add(owner,weight,axis,key,phash,origin='confirmed'):
+            photo = self.db.execute("INSERT INTO photos(hash,phash) VALUES(?,?)",(key,phash)).lastrowid
+            fid = self.face(owner,vector((12,weight),(axis,(1-weight**2)**.5)),photo)
+            if origin:
+                self.db.execute("INSERT INTO face_examples VALUES(?,?)",(fid,origin))
+            return fid,photo
+
+        refs = [add(self.alex,weight,axis,key,phash) for weight,axis,key,phash in (
+            (.51,2,'a','0000000000000000'),(.49,3,'b','ffffffff00000000'),(.47,4,'c','aaaaaaaaaaaaaaaa'))]
+        add(self.alex,.50,5,'group','f0f0f0f0f0f0f0f0','group')
+        add(self.alex,.50,6,'legacy','3333333333333333','legacy')
+        candidate,photo = add(self.unknown,1,7,'query','00ff00ff00ff00ff',None)
+        add(self.alex,.49,3,'exact-copy-of-face','eeeeeeeeeeeeeeee') # identical embedding to b
+        add(self.alex,.50,7,'a','5555555555555555') # same bytes as first reference
+        add(self.alex,.50,8,'new-a','0000000000000001') # resized version of a
+        add(self.alex,.505,9,'query','7777777777777777') # same bytes as current query
+        add(self.alex,.505,10,'new-query','00ff00ff00ff00fe') # resized query
+
+        def supported():
+            res = faces.find_suggestions(self.db,self.alex,strength="supported")
+            self.assertEqual(match_notice.rescan(self.db)["supportedTotal"],res["total"])
+            self.assertEqual(res["supportedTotal"],res["total"])
+            return res["items"]
+        expected = supported()
+        self.assertEqual(len(expected),1)
+        self.assertEqual(expected[0]["faceId"],candidate)
+        self.assertEqual(expected[0]["supportingExamples"],[dict(faceId=f,photoId=p) for f,p in refs])
+        self.assertEqual(faces.find_suggestions(self.db,self.alex,strength="weaker")["total"],1)
+        self.assertEqual(match_notice.summary(self.db)["totalPending"],0)
+        self.assertEqual(match_notice.mark_seen(self.db,self.alex,[candidate])["marked"],0)
+
+        # The third reference is required even with the duplicates and group or legacy examples above.
+        self.db.execute("INSERT INTO face_scans VALUES(?,'replaced-content')",(refs[2][1],))
+        self.assertEqual(supported(),[])
+        self.db.execute("UPDATE face_scans SET content_hash='c' WHERE photo_id=?",(refs[2][1],))
+        self.assertEqual(supported(),expected)
+        rival,_ = add(self.robin,.495,11,'rival','4444444444444444')
+        self.assertEqual(supported(),[])
+        self.db.execute("DELETE FROM faces WHERE id=?",(rival,))
+        rejection,_ = add(self.unknown,.80,19,'prior-rejection','fcfcfcfcfcfcfcfc',None)
+        self.db.execute("INSERT INTO face_dismissals VALUES(?,?)",(self.alex,rejection))
+        self.assertEqual(supported(),[])
+        self.assertIn(candidate,[m["faceId"] for m in faces.find_suggestions(self.db,self.alex,strength="weaker")["items"]])
+        self.db.execute("DELETE FROM faces WHERE id=?",(rejection,))
+        faces.review_suggestion(self.db,self.alex,candidate,self.unknown,"dismiss")
+        self.assertEqual(supported(),[])
+        self.db.execute("DELETE FROM faces WHERE id=?",(candidate,))
+
+        additions = [add(self.unknown,.998,20+i,'query-'+str(i),None,None)[0] for i in range(18)]
+        last = faces.find_suggestions(self.db,self.alex,strength="supported",offset=16)
+        self.assertEqual(last["total"],18)
+        self.assertEqual([m["faceId"] for m in last["items"]],additions[-2:])
+        faces.review_suggestion(self.db,self.alex,additions[-1],self.unknown,"confirm")
+        self.assertNotIn(additions[-1],[m["faceId"] for m in supported()])
+        self.assertEqual(self.db.execute("SELECT person_id FROM faces WHERE id=?",(additions[-1],)).fetchone()[0],self.alex)
 
     def test_replaced_file_waits_for_current_faces_before_matching(self):
         candidate = self.face(self.unknown,vector((0,1)))

@@ -240,9 +240,43 @@ class PeopleReviewTests(unittest.TestCase):
         # Explicitly rejecting the old name persists even if the face is later separated.
         self.assertTrue(self.db.execute("SELECT 1 FROM face_dismissals WHERE person_id=? AND face_id=?",(self.target,self.first)).fetchone())
 
+    def test_reaffirming_automatic_name_adds_one_measured_example(self):
+        auto = self.face(self.target,.12)
+        photo = self.photo(auto)
+        self.db.commit()
+        read = lambda: self.call("photo_people",id=photo)[0]["canConfirmExample"]
+        self.assertTrue(read())
+        self.assertEqual(self.call("face_suggestions",id=self.target)["exampleCount"],1)
+        self.db.execute("INSERT INTO face_scans VALUES(?, 'different contents')",(photo,))
+        self.db.commit()
+        self.assertFalse(read())
+        with self.assertRaisesRegex(ValueError,"photo has changed"):
+            self.call("correct_photo_face",id=photo,sourceId=self.target,faceId=auto,targetId=self.target)
+        self.db.execute("UPDATE face_scans SET content_hash=(SELECT hash FROM photos WHERE id=?) WHERE photo_id=?",(photo,photo))
+        self.db.commit()
+        self.call("correct_photo_face",id=photo,sourceId=self.target,faceId=auto,name="Robin")
+        self.call("correct_photo_face",id=photo,sourceId=self.target,faceId=auto,targetId=self.target)
+        self.assertFalse(read())
+        self.assertEqual(self.call("face_suggestions",id=self.target)["exampleCount"],2)
+        self.assertEqual(self.call("recently_accepted")["items"],[])
+
+    def test_reaffirming_group_and_legacy_faces_makes_them_individually_confirmed(self):
+        group_face = self.db.execute("SELECT face_id FROM face_examples WHERE origin='group'").fetchone()[0]
+        legacy_face = self.face(self.target,.7)
+        self.db.execute("INSERT INTO face_examples VALUES(?,'legacy')",(legacy_face,))
+        self.db.commit()
+        for face in (group_face,legacy_face):
+            photo = self.photo(face)
+            self.assertTrue(self.call("photo_people",id=photo)[0]["canConfirmExample"])
+            self.call("correct_photo_face",id=photo,sourceId=self.target,faceId=face,targetId=self.target)
+            self.assertEqual(self.db.execute("SELECT origin FROM face_examples WHERE face_id=?",(face,)).fetchone()[0],"confirmed")
+            self.assertFalse(self.call("photo_people",id=photo)[0]["canConfirmExample"])
+        self.assertEqual(self.call("recently_accepted")["items"],[])
+
     def test_single_undo_and_manual_face_without_fake_reference(self):
         self.call("review_face_suggestion",id=self.target,faceId=self.second,sourcePersonId=self.source,decision="confirm")
         batch = self.call("recently_accepted")["items"][0]
+        self.call("correct_photo_face",id=self.photo(self.second),sourceId=self.target,faceId=self.second,targetId=self.target)
         self.assertEqual(self.call("undo_face_acceptance",id=batch["id"],faceId=self.second)["undone"],1)
         photo = self.photo(self.first)
         result = self.call("add_manual_face",id=photo,name="Casey",box=[.62,.2,.25,.25])
@@ -252,6 +286,8 @@ class PeopleReviewTests(unittest.TestCase):
         tagged = next(r for r in rows if r["faceId"]==manual)
         pid = tagged["personId"]
         self.assertTrue(tagged["manual"])
+        self.assertFalse(tagged["canConfirmExample"])
+        self.call("correct_photo_face",id=photo,sourceId=pid,faceId=manual,targetId=pid)
         self.assertEqual(self.call("photos",person=pid)["total"],1)
         self.assertEqual(self.call("face_suggestions",id=pid)["exampleCount"],0)
         with self.assertRaisesRegex(ValueError,"existing face"):

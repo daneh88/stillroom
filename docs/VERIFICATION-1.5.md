@@ -1,5 +1,15 @@
 # Stillroom 1.5 for Windows
 
+## Face suggestion ranking in 1.5.5
+
+**Supported by examples** is a subset of weaker matches for individual review. It requires the same person to lead the visual comparison and have three confirmed reference pictures with cosine scores of at least 0.50, 0.48 and 0.46. The best qualifying reference must lead every other named person by at least 0.045. Matching file hashes, near-identical photo fingerprints and nearly identical face measurements are excluded when selecting these examples. Each reference crop opens its source picture.
+
+An earlier face rejection for the same person can move a weaker candidate down the list if the rejected face scores at least 0.52 and exceeds the best positive example by at least 0.035. A whole-photo dismissal does not identify an individual face as a negative example. The supported shortlist also checks for this contrary evidence.
+
+The desktop test uses controlled face measurements to put one candidate just below the strong threshold. It opens a supporting original and dismisses the candidate. Separate fixtures exercise real face recognition and explicitly confirming the name on an automatically assigned portrait. These regression cases test the review behaviour. Accuracy on previously unnamed family photos requires the owner’s decisions.
+
+On 27 November 2026 the release passed 51 Windows desktop checks, 64 engine tests, 26 subtests and both Rust tests. Svelte reported zero errors and warnings. After installation, the application reopened and the contents of all 28 checked catalogue tables and views matched the pre-upgrade backup.
+
 ## Person covers and unnamed face rescans in 1.5.4
 
 The cover picker shows the original picture and the face crop used for the portrait. The desktop test chooses a different cover, reopens the library, checks the People card and then switches the profile back to automatic. Engine tests cover offline originals, reassigned faces, merged identities and backup restoration.

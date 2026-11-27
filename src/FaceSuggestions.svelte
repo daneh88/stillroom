@@ -4,9 +4,9 @@
  import Icon from './Icon.svelte';
  import Modal from './Modal.svelte';
 
- type Strength='strong'|'weaker';
- interface Candidate {faceId:number;photoId:number;photoHash:string;sourcePersonId:number;name:string;captured:string;strength:Strength}
- interface Suggestions {items:Candidate[];total:number;exampleCount:number;strongTotal:number;weakerTotal:number}
+ type Strength='strong'|'supported'|'weaker';
+ interface Candidate {faceId:number;photoId:number;photoHash:string;sourcePersonId:number;name:string;captured:string;strength:Strength;supportingExamples?:{faceId:number;photoId:number}[]}
+ interface Suggestions {items:Candidate[];total:number;exampleCount:number;strongTotal:number;weakerTotal:number;supportedTotal?:number}
  interface Batch {id:number;token:string;count:number;conflicts:number}
  type Decision='confirm'|'dismiss'|'dismiss_photo'|'undo_dismiss_photo'|'ignore'|'unignore';
  type UndoAction={candidate:Candidate;decision:'unignore'|'undo_dismiss_photo';token?:string};
@@ -30,7 +30,8 @@
  let batch:Batch|undefined, preparing=false, accepting=false;
  const seen=new Set<number>();
  $: busy=saving!==undefined||preparing||accepting;
- $: ranked=!newFirst||strength==='weaker';
+ $: ranked=!newFirst||strength!=='strong';
+ $: supportedTotal=result?.supportedTotal??(loadedStrength==='supported'?result?.total:undefined);
 
  async function markShown(page:Suggestions,started:number){
    await tick();
@@ -151,7 +152,8 @@
  </header>
  <div class="tabs strength-tabs" role="group" aria-label="Match strength">
    <button data-strength-filter="strong" class:active={strength==='strong'} aria-pressed={strength==='strong'} disabled={busy} on:click={()=>selectStrength('strong')}>Strong matches {#if result&&!countsPending}<span>{num(result.strongTotal)}</span>{/if}</button>
-   <button data-strength-filter="weaker" class:active={strength==='weaker'} aria-pressed={strength==='weaker'} disabled={busy} on:click={()=>selectStrength('weaker')}>Weaker matches {#if result&&!countsPending}<span>{num(result.weakerTotal)}</span>{/if}</button>
+   <button data-strength-filter="supported" class:active={strength==='supported'} aria-pressed={strength==='supported'} disabled={busy} on:click={()=>selectStrength('supported')}>Supported by examples {#if supportedTotal!==undefined&&!countsPending}<span>{num(supportedTotal)}</span>{/if}</button>
+   <button data-strength-filter="weaker" class:active={strength==='weaker'} aria-pressed={strength==='weaker'} disabled={busy} on:click={()=>selectStrength('weaker')}>All weaker matches {#if result&&!countsPending}<span>{num(result.weakerTotal)}</span>{/if}</button>
  </div>
  {#if readError}<div class="match-error" role="alert"><span>{readError}</span><button class="soft-btn" disabled={reading} on:click={refresh}>Try again</button></div>{/if}
  {#if decisionError}<p class="form-error" role="alert">{decisionError}</p>{/if}
@@ -161,13 +163,19 @@
  {:else if result.total===0}
   <div class="empty-small match-empty"><Icon name="search" size={25}/>
    {#if !result.strongTotal&&!result.weakerTotal}<h2>No suggestions right now</h2><p>New imports or more examples of {person.name} can bring up other matches.</p>
-   {:else if strength==='strong'}<h2>No strong matches right now</h2><p>Open Weaker matches to review other possible photos of {person.name}.</p>
+   {:else if strength==='strong'}<h2>No strong matches right now</h2>
+    {#if result.weakerTotal&&result.exampleCount>=3&&supportedTotal!==0}
+     <p>Look for weaker matches that resemble several tagged photos of {person.name}.</p>
+     <button class="soft-btn" data-open-supported on:click={()=>selectStrength('supported')}>View matches supported by examples</button>
+    {:else}<p>Open All weaker matches to review other possible photos of {person.name}.</p>{/if}
+   {:else if strength==='supported'}<h2>No matches supported by examples</h2><p>These suggestions need similar faces in at least three separate tagged photos.</p>
    {:else}<h2>No weaker matches right now</h2>{/if}
   </div>
  {:else}
   <div class="group-heading match-tools"><h2>{countsPending?'Suggestions':countLabel(result.total,'suggestion')}</h2>
    {#if strength==='strong'}<button class="primary-btn" data-accept-all disabled={busy||countsPending} on:click={prepareBatch}><Icon name="check" size={15}/>{preparing?'Checking matches…':'Accept all strong matches'}</button>{/if}
   </div>
+  {#if strength==='supported'}<p class="support-help">These weaker matches resemble several tagged photos of {person.name}. Compare the examples before confirming each face.</p>{/if}
   <div class="match-grid">
    {#each result.items as candidate (candidate.faceId)}
     <article class="match-card" data-face-id={candidate.faceId} data-photo-id={candidate.photoId} data-strength={candidate.strength}>
@@ -177,6 +185,14 @@
      </button>
      <div class="match-card-body">
       <strong title={candidate.name}>{candidate.name}</strong><small>{dayLabel(candidate.captured)}</small>
+      {#if strength==='supported'&&candidate.supportingExamples?.length}
+       <div class="support-examples" data-support-examples role="group" aria-label={'Tagged examples of '+person.name}>
+        <small>Tagged examples</small>
+        <div>{#each candidate.supportingExamples as example,i (example.faceId)}
+         <button data-reference-face={example.faceId} data-reference-photo={example.photoId} aria-label={'Open tagged photo '+(i+1)+' of '+person.name} title="Open tagged photo" on:click={()=>inspect(example.photoId)}><img src={media('face',example.faceId)} alt="" loading="lazy" decoding="async"/></button>
+        {/each}</div>
+       </div>
+      {/if}
       <div class="match-actions">
        <button class="primary-btn" disabled={busy} on:click={()=>review(candidate,'confirm')}><Icon name="check" size={14}/>{saving===candidate.faceId&&savingDecision==='confirm'?'Saving…':'Confirm'}</button>
        <button class="soft-btn" data-dismiss-face title={'Dismiss only this face for '+person.name} disabled={busy} on:click={()=>review(candidate,'dismiss')}>{saving===candidate.faceId&&savingDecision==='dismiss'?'Saving…':'Dismiss face'}</button>
@@ -226,6 +242,12 @@
  .match-person img{width:42px;height:42px;border-radius:6px;object-fit:cover}
  .match-person strong,.match-person small{display:block;overflow-wrap:anywhere}
  .strength-tabs button:disabled{cursor:wait}
+ .strength-tabs{flex-wrap:wrap}
+ .support-help{margin:0 0 14px;color:var(--muted)}
+ .support-examples{margin-top:12px}
+ .support-examples>div{display:flex;gap:6px;margin-top:4px}
+ .support-examples button{border:1px solid var(--line);padding:0;background:var(--soft);border-radius:5px;cursor:zoom-in}
+ .support-examples img{display:block;width:44px;height:44px;object-fit:cover;border-radius:4px}
  .match-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(202px,100%),1fr));gap:18px}
  .match-card{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:9px;background:#fff}
  .match-picture{width:100%;height:clamp(130px,17vh,190px);position:relative;display:grid;place-items:center;background:var(--panel);border:0;padding:9px;cursor:zoom-in}

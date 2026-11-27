@@ -491,6 +491,16 @@ async function main() {
     assert.equal((await groups()).filter(group=>!group.name && group.count===1).length,1);
     assert.deepEqual(app.failures,[]);
     pass('After a restart a different portrait in a second import automatically joins the previously named Jo group; a different person remains unnamed.');
+    await app.click('.photo-tile[title="later-portrait.jpg"]');
+    await app.button('People in photo');
+    await app.click('.face-choices button','Jo');
+    await app.click('[data-confirm-recognition-example]');
+    const importedPortrait=(await app.api('photos')).items.find(p=>p.name==='later-portrait.jpg');
+    await waitFor(async()=>(await app.api('photo_people',{id:importedPortrait.id}))[0].canConfirmExample===false,'automatic assignment to become an explicit reference');
+    await app.click('[aria-label="Close people editor"]');
+    await app.click('[aria-label="Close preview"]');
+    await closeDialog();
+    pass('Explicitly confirming an automatically named face saves it as an example while retaining its photo and album membership.');
 
     await nav('albums');
     await openAlbum(albumName);
@@ -989,6 +999,29 @@ async function main() {
     assert.deepEqual(await fs.readFile(twoFaceFile),twoFaceBytes);
     pass('After a renamed exact copy is imported and the app restarts, the dismissed photo and its copy stay out of both match tiers for Frankie. Ellis can still review both photos.');
     assert.deepEqual(app.failures,[]);
+    await app.close();app=null;
+
+    const evidenceProfile=path.join(scratch,'Supported examples');
+    execFileSync(interpreter||'python',[path.join(__dirname,'smoke-fixtures.py'),'--supported-review',evidenceProfile],{windowsHide:true});
+    app=await launch(exe,evidenceProfile);
+    await app.ready('document.querySelector(".photo-tile")');
+    await openRescan();
+    await app.click('[data-open-supported]');
+    await app.click('[data-rescan-person="1"]');
+    await expectTier('supported',1);
+    await app.ready('document.querySelectorAll("[data-reference-face]").length===3');
+    assert.equal(await app.evaluate('!!document.querySelector("[data-accept-all]")'),false);
+    assert.equal((await app.api('preview_match_batch',{id:1})).count,0);
+    assert.equal((await app.api('match_suggestion_summary')).totalNew,0);
+    await screenshot('supported-by-examples','[data-reference-face] img');
+    await app.click('[data-reference-photo="1"]');
+    await app.ready('document.querySelector("dialog[open]")?.innerText.includes("reference-1.jpg")');
+    await app.click('[aria-label="Close preview"]');
+    await app.click('[data-dismiss-face]');
+    await waitFor(async()=>(await app.api('rescan_unnamed_faces')).supportedTotal===0,'dismissed suggestion to leave the shortlist');
+    assert.equal((await app.api('photo_people',{id:4}))[0].name,'');
+    assert.deepEqual(app.failures,[]);
+    pass('Three distinct confirmed reference photos support an individual review below the strong cutoff. Each original opens, bulk excludes it and a dismissal removes it from the next scan.');
     log.passed=true;
   } catch (err) {
     log.passed=false;log.error=String(err.stack||err);

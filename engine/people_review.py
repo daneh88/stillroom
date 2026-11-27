@@ -100,10 +100,14 @@ def undo(db, batch, face_id=None):
 
 
 def photo_faces(db, photo_id):
-    return [dict(faceId=f,personId=p,name=n,hidden=bool(h),manual=m,box=[x,y,w,height])
-            for f,p,n,h,m,x,y,w,height in db.execute("""SELECT f.id,p.id,p.name,h.person_id,
-              length(f.embedding)=0,f.x,f.y,f.w,f.h FROM unignored_faces f JOIN people p ON p.id=f.person_id
-              LEFT JOIN hidden_people h ON h.person_id=p.id WHERE f.photo_id=? ORDER BY f.x,f.y,f.id""",(photo_id,))]
+    from face_matching import CURRENT_FACE_SCAN
+    rows = db.execute(f"""SELECT f.id,p.id,p.name,h.person_id,length(f.embedding)=0,
+              p.name<>'' AND length(f.embedding)>0 AND e.origin IS NOT 'confirmed' AND ph.available=1 AND {CURRENT_FACE_SCAN},
+              f.x,f.y,f.w,f.h FROM unignored_faces f JOIN people p ON p.id=f.person_id
+              JOIN photos ph ON ph.id=f.photo_id LEFT JOIN face_examples e ON e.face_id=f.id
+              LEFT JOIN hidden_people h ON h.person_id=p.id WHERE f.photo_id=? ORDER BY f.x,f.y,f.id""",(photo_id,))
+    return [dict(faceId=f,personId=p,name=n,hidden=bool(h),manual=m,canConfirmExample=bool(eligible),box=[x,y,w,height])
+            for f,p,n,h,m,eligible,x,y,w,height in rows]
 
 
 def named_target(db, params):
@@ -124,8 +128,10 @@ def named_target(db, params):
 
 
 def correct_face(db, p):
-    row = db.execute("""SELECT f.person_id,g.name,length(f.embedding) FROM unignored_faces f
-        JOIN people g ON g.id=f.person_id WHERE f.id=? AND f.photo_id=?""",(p["faceId"],p["id"])).fetchone()
+    from face_matching import CURRENT_FACE_SCAN
+    row = db.execute(f"""SELECT f.person_id,g.name,length(f.embedding),ph.available=1 AND {CURRENT_FACE_SCAN}
+        FROM unignored_faces f JOIN people g ON g.id=f.person_id JOIN photos ph ON ph.id=f.photo_id
+        WHERE f.id=? AND f.photo_id=?""",(p["faceId"],p["id"])).fetchone()
     if not row or row[0]!=p["sourceId"]:
         raise ValueError("This face has changed. Open it again to choose a name.")
     face = p["faceId"]
@@ -139,6 +145,11 @@ def correct_face(db, p):
         return {"ok":True}
     target = named_target(db,p)
     if target==row[0]:
+        if row[2]:
+            if not row[3]:
+                raise ValueError("This face is unavailable or its photo has changed. Reopen it after scanning.")
+            db.execute("""INSERT INTO face_examples VALUES(?,'confirmed')
+                ON CONFLICT(face_id) DO UPDATE SET origin='confirmed' WHERE origin<>'confirmed'""",(face,))
         return {"ok":True}
     if db.execute("SELECT 1 FROM unignored_faces WHERE photo_id=? AND person_id=?",(p["id"],target)).fetchone():
         raise ValueError("That person is already tagged in this photo.")

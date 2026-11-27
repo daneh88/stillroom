@@ -8,10 +8,10 @@
  export let inspect:Inspect;
  export let revision:number;
  export let back:()=>void;
- type Tier='strong'|'weaker';
+ type Tier='strong'|'supported'|'weaker';
  interface Result {
-   scannedFaces:number;scannedPhotos:number;namedProfiles:number;strongTotal:number;weakerTotal:number;
-   people:{id:number;strongCount:number;weakerCount:number}[];
+   scannedFaces:number;scannedPhotos:number;namedProfiles:number;strongTotal:number;weakerTotal:number;supportedTotal:number;
+   people:{id:number;strongCount:number;weakerCount:number;supportedCount:number}[];
  }
  let result:Result|undefined,busy=false,queued=false,alive=true,error='';
  let tier:Tier='strong',reviewId=0;
@@ -20,7 +20,7 @@
  $: reviewing=named.get(reviewId);
  function checkPerson(available:Map<number,Person>){if(reviewId&&!available.has(reviewId))reviewId=0}
  $: checkPerson(named);
- $: rows=(result?.people??[]).map(item=>({person:named.get(item.id),count:tier==='strong'?item.strongCount:item.weakerCount}))
+ $: rows=(result?.people??[]).map(item=>({person:named.get(item.id),count:item[tier==='strong'?'strongCount':tier==='supported'?'supportedCount':'weakerCount']}))
        .filter((row):row is {person:Person;count:number}=>!!row.person&&row.count>0)
        .sort((a,b)=>b.count-a.count||a.person.name.localeCompare(b.person.name));
 
@@ -71,9 +71,11 @@
    {#if result.scannedFaces&&result.namedProfiles}
     <div class="tabs scan-tabs" role="group" aria-label="Match strength">
      <button data-rescan-tier="strong" class:active={tier==='strong'} aria-pressed={tier==='strong'} on:click={()=>tier='strong'}>Strong matches <span>{num(result.strongTotal)}</span></button>
-     <button data-rescan-tier="weaker" class:active={tier==='weaker'} aria-pressed={tier==='weaker'} on:click={()=>tier='weaker'}>Weaker matches <span>{num(result.weakerTotal)}</span></button>
+     <button data-rescan-tier="supported" class:active={tier==='supported'} aria-pressed={tier==='supported'} on:click={()=>tier='supported'}>Supported by examples <span>{num(result.supportedTotal)}</span></button>
+     <button data-rescan-tier="weaker" class:active={tier==='weaker'} aria-pressed={tier==='weaker'} on:click={()=>tier='weaker'}>All weaker matches <span>{num(result.weakerTotal)}</span></button>
     </div>
     {#if rows.length}
+     {#if tier==='supported'}<p class="scan-summary">These weaker matches resemble several tagged photos of the same person. Choose a name to compare them.</p>{/if}
      <div class="scan-people">
       {#each rows as row (row.person.id)}
         <button data-rescan-person={row.person.id} aria-label={'Review '+tier+' matches for '+row.person.name} on:click={()=>review(row.person.id)}>
@@ -83,8 +85,11 @@
      </div>
     {:else}
      <div class="empty-small"><span class="empty-icon"><Icon name="search" size={26}/></span>
-      <h2>No {tier} matches</h2>
-      {#if tier==='strong'&&result.weakerTotal}<p>Open Weaker matches to review other possible faces.</p>
+      <h2>{tier==='supported'?'No matches supported by examples':'No '+tier+' matches'}</h2>
+      {#if tier==='strong'&&result.supportedTotal}
+       <p>{matchLabel(result.supportedTotal)} {result.supportedTotal===1?'resembles':'resemble'} several tagged photos of the same person.</p>
+       <button class="soft-btn" data-open-supported on:click={()=>tier='supported'}>View matches supported by examples</button>
+      {:else if tier!=='weaker'&&result.weakerTotal}<p>Open All weaker matches to review other possible faces.</p>
       {:else if !result.strongTotal&&!result.weakerTotal}<p>New photos or more confirmed examples can bring up other matches.</p>{/if}
      </div>
     {/if}

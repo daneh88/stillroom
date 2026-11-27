@@ -37,24 +37,30 @@ def summary(db):
 def rescan(db):
     profiles = face_matching.NamedProfiles(db)
     report = dict(scannedFaces=0,scannedPhotos=0,namedProfiles=len(profiles.ids),
-                  strongTotal=0,weakerTotal=0,totalNew=0,people=[])
+                  strongTotal=0,weakerTotal=0,supportedTotal=0,totalNew=0,people=[])
     if not profiles.ids:
         return report
     report["scannedFaces"],report["scannedPhotos"] = db.execute(
         "SELECT COUNT(*),COUNT(DISTINCT f.photo_id)" + face_matching.ELIGIBLE_UNNAMED).fetchone()
     seen = {tuple(row) for row in db.execute("SELECT person_id,face_id FROM face_suggestion_seen")}
     counts = {}
-    for match in face_matching.review_candidates(db,profiles,include_weaker=True):
-        person = counts.setdefault(match.person,dict(id=match.person,strongCount=0,weakerCount=0,newCount=0))
+    supported = {}
+    for match in face_matching.review_candidates(db,profiles,include_weaker=True,with_support=True):
+        person = counts.setdefault(match.person,dict(id=match.person,strongCount=0,weakerCount=0,supportedCount=0,newCount=0))
         if match.strong:
             person["strongCount"] += 1
             if (match.person,match.row[0]) not in seen:
                 person["newCount"] += 1
         else:
             person["weakerCount"] += 1
+            if match.supporting:
+                supported.setdefault(match.person,[]).append(match)
+    for pid,matches in supported.items():
+        counts[pid]["supportedCount"] = len(face_matching.supported_matches(db,pid,matches))
     report["people"] = [counts[person] for person in sorted(counts)]
     report["strongTotal"] = sum(person["strongCount"] for person in counts.values())
     report["weakerTotal"] = sum(person["weakerCount"] for person in counts.values())
+    report["supportedTotal"] = sum(person["supportedCount"] for person in counts.values())
     report["totalNew"] = sum(person["newCount"] for person in counts.values())
     return report
 

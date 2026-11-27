@@ -35,6 +35,12 @@ def init_schema(db):
         "x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL)",
         "CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo_id)",
         "CREATE INDEX IF NOT EXISTS faces_person_id ON faces(person_id, id)",
+        "CREATE TABLE IF NOT EXISTS person_covers ("
+        "person_id INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, "
+        "face_id INTEGER NOT NULL UNIQUE REFERENCES faces(id) ON DELETE CASCADE)",
+        "CREATE TRIGGER IF NOT EXISTS clear_reassigned_cover AFTER UPDATE OF person_id ON faces "
+        "WHEN OLD.person_id<>NEW.person_id BEGIN "
+        "DELETE FROM person_covers WHERE face_id=OLD.id AND person_id=OLD.person_id; END",
         "CREATE TABLE IF NOT EXISTS face_scans (photo_id INTEGER PRIMARY KEY "
         "REFERENCES photos(id) ON DELETE CASCADE, content_hash TEXT NOT NULL)",
         "CREATE INDEX IF NOT EXISTS face_scans_hash ON face_scans(content_hash,photo_id)",
@@ -251,20 +257,24 @@ class FaceEngine:
 
 
 def people(db, *, hidden=False):
-    rows = db.execute("""
-        SELECT p.id, p.name, min(f.id), count(DISTINCT f.photo_id) FROM people p
+    rows = db.execute(f"""
+        SELECT p.id, p.name, COALESCE(MAX(CASE WHEN f.id=c.face_id THEN f.id END),MIN(f.id)),
+               c.face_id, count(DISTINCT f.photo_id) FROM people p
         JOIN unignored_faces f ON f.person_id=p.id JOIN photos ph ON ph.id=f.photo_id
-        WHERE ph.available=1 AND EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)=? GROUP BY p.id
+        LEFT JOIN person_covers c ON c.person_id=p.id
+        WHERE ph.available=1 AND {face_matching.CURRENT_FACE_SCAN}
+        AND EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)=? GROUP BY p.id
         ORDER BY count(DISTINCT f.photo_id) DESC, p.id
     """,(int(hidden),))
-    return [dict(id=person_id, name=name, faceId=face_id, count=count)
-            for person_id, name, face_id, count in rows]
+    return [dict(id=person_id, name=name, faceId=face_id, coverFaceId=cover, count=count)
+            for person_id, name, face_id, cover, count in rows]
 
 
 def person_faces(db, person_id):
-    rows = db.execute("SELECT f.id,f.photo_id FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id "
-                      "WHERE f.person_id=? AND ph.available=1 ORDER BY f.photo_id,f.id", (person_id,))
-    return [dict(id=face_id, photoId=photo_id) for face_id, photo_id in rows]
+    rows = db.execute("SELECT f.id,f.photo_id,ph.name,ph.captured FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id "
+                      f"WHERE f.person_id=? AND ph.available=1 AND {face_matching.CURRENT_FACE_SCAN} "
+                      "ORDER BY f.photo_id,f.id", (person_id,))
+    return [dict(id=face_id, photoId=photo_id, name=name, captured=captured) for face_id, photo_id, name, captured in rows]
 
 
 def _tidy_name(value):
@@ -294,6 +304,8 @@ def name_person(db, person_id, name, on_merge=None):
             merge_people(db,person_id,matches[0],on_merge=on_merge)
             return {"ok":True,"id":matches[0]}
     db.execute("UPDATE people SET name=? WHERE id=?", (name,person_id))
+    if not name:
+        db.execute("DELETE FROM person_covers WHERE person_id=?", (person_id,))
     if name and not current[0]:
         face_matching.mark_group(db,person_id)
     return {"ok": True, "id":person_id}
@@ -308,6 +320,9 @@ def merge_people(db, source_id, target_id, on_merge=None):
         raise ValueError("Choose two different existing people to merge.")
     if db.execute("SELECT name FROM people WHERE id=?", (target_id,)).fetchone()[0]:
         face_matching.mark_group(db,source_id)
+        # Prefer the target's existing cover, otherwise carry the source choice
+        # before moving its faces so the reassignment trigger preserves it.
+        db.execute("UPDATE OR IGNORE person_covers SET person_id=? WHERE person_id=?", (target_id,source_id))
     db.execute("INSERT OR IGNORE INTO face_dismissals SELECT ?,face_id FROM face_dismissals WHERE person_id=?",
                (target_id,source_id))
     db.execute("""INSERT OR IGNORE INTO photo_match_dismissals

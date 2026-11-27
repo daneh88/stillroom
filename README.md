@@ -23,6 +23,10 @@ For a phone import, open **Import photos → From phone** and choose a receiving
 
 ## Find more photos of a person
 
+To choose the portrait shown for a named person, open their profile in **People** and choose **Choose cover photo**. Pick a photo that already belongs to them and save it. Select **Choose automatically** in the picker to switch back.
+
+Choose **People → Rescan unnamed faces** to compare the faces already found in your library with everyone you’ve named. This includes unnamed faces in group photos where someone else is already named. Open a name under **Strong matches** or switch to **Weaker matches** to review less certain suggestions. Previous dismissals still apply. A scan alone never assigns a name.
+
 In **People**, open a named person and choose **Find more photos of this person**. **Strong matches** shows faces with a high similarity score and a clear lead over other named people. Open **Weaker matches** to review lower-scoring faces or close calls individually. You can switch views even when there are no strong matches. Both use your saved face measurements.
 
 Click a crop to see the full photo. **Confirm** assigns that face to the person and makes it an example for future imports.
@@ -75,7 +79,7 @@ Run this command in PowerShell from the project directory.
 .\scripts\build-windows.ps1
 ```
 
-The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.3_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.4_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
 
 ## Project files
 

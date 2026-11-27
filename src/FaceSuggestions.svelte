@@ -14,13 +14,15 @@
  export let person:Person;
  export let revision:number;
  export let newFirst=false;
+ export let initialStrength:Strength='strong';
+ export let fromRescan=false;
  export let unseenCount=0;
  export let inspect:Inspect;
  export let back:()=>void;
 
  const batchSize=16, maximum=100;
- let limit=batchSize, result:Suggestions|undefined;
- let strength:Strength='strong', loadedStrength:Strength|undefined;
+ let limit=batchSize,offset=0,result:Suggestions|undefined;
+ let strength:Strength=initialStrength, loadedStrength:Strength|undefined;
  let reading=false, queued=false, alive=true, generation=0;
  let saving:number|undefined, savingDecision:Decision|undefined;
  let readError='', decisionError='', notice='';
@@ -28,6 +30,7 @@
  let batch:Batch|undefined, preparing=false, accepting=false;
  const seen=new Set<number>();
  $: busy=saving!==undefined||preparing||accepting;
+ $: ranked=!newFirst||strength==='weaker';
 
  async function markShown(page:Suggestions,started:number){
    await tick();
@@ -50,8 +53,12 @@
        try{
          const order=newFirst&&strength==='strong'?{newFirst:true,
            retainFaceIds:loadedStrength===strength?result?.items.map(item=>item.faceId):[] }:{};
-         const next=await call<Suggestions>('face_suggestions',{id:person.id,limit,strength,...order});
+         const next=await call<Suggestions>('face_suggestions',{id:person.id,limit,offset,strength,...order});
          if(alive&&started===generation){
+           if(offset&&offset>=next.total){
+             offset=next.total?Math.floor((next.total-1)/batchSize)*batchSize:0;
+             queued=true;continue;
+           }
            result=next;loadedStrength=strength;countsPending=false;readError='';
            if(strength==='strong')await markShown(next,started);
          }
@@ -66,7 +73,11 @@
  $: if(revision>=0&&limit>0)void refresh();
  function selectStrength(next:Strength){
    if(strength===next||busy||batch)return;
-   generation++;strength=next;limit=batchSize;readError='';void refresh();
+   generation++;strength=next;offset=0;limit=batchSize;readError='';void refresh();
+ }
+ function movePage(next:number){
+   if(busy||reading||batch)return;
+   generation++;offset=next;result=undefined;readError='';window.scrollTo(0,0);void refresh();
  }
  function nextUnseen(){generation++;result=undefined;limit=batchSize;window.scrollTo(0,0);void refresh()}
 
@@ -133,7 +144,7 @@
 </script>
 
 <section class="match-page" data-face-suggestions>
- <button class="back-link" aria-label={'Back to '+person.name} on:click={back}><Icon name="back" size={15}/>{person.name}</button>
+ <button class="back-link" data-back-to-rescan={fromRescan?'':undefined} aria-label={fromRescan?'Back to rescan results':'Back to '+person.name} on:click={back}><Icon name="back" size={15}/>{fromRescan?'Rescan results':person.name}</button>
  <header class="page-head match-heading">
   <div><h1>Possible matches</h1><p>Choose the faces you recognise as {person.name}.</p></div>
   <div class="match-person"><img src={media('face',person.faceId)} alt=""/><div><strong>{person.name}</strong>{#if result}<small>{countLabel(result.exampleCount,'reference face')}</small>{/if}</div></div>
@@ -176,7 +187,14 @@
     </article>
    {/each}
   </div>
-  {#if !countsPending&&result.total>result.items.length}
+  {#if !countsPending&&ranked&&result.total>batchSize}
+   <div class="more"><small>{num(offset+1)}–{num(offset+result.items.length)} of {num(result.total)} suggestions</small>
+    <div class="button-row">
+     <button class="soft-btn" data-match-prev disabled={busy||reading||offset===0} on:click={()=>movePage(Math.max(0,offset-batchSize))}><Icon name="prev" size={15}/>Previous</button>
+     <button class="soft-btn" data-match-next disabled={busy||reading||offset+result.items.length>=result.total} on:click={()=>movePage(offset+batchSize)}>Next<Icon name="next" size={15}/></button>
+    </div>
+   </div>
+  {:else if !countsPending&&!ranked&&result.total>result.items.length}
    <div class="more"><small>Showing {result.items.length} of {result.total} suggestions.</small>
     {#if limit<maximum}<button class="soft-btn" disabled={reading||busy} on:click={()=>limit=Math.min(maximum,limit+batchSize)}>Show more suggestions</button>
     {:else if strength==='strong'&&newFirst&&unseenCount>0}<button class="soft-btn" disabled={reading||busy} on:click={nextUnseen}>Show next unseen suggestions</button>

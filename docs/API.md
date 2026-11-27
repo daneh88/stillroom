@@ -17,9 +17,11 @@ The frontend calls the Tauri command `api` with `{method,params}`. The Rust host
 | `recycle` | `{id,keepId}` | `{ok:true}` after validating the two files and moving the selected file to the Windows Recycle Bin. |
 | `bulk_exact_preview` | `{}` | `{token,count,bytes,groups,protected,samples:[{keeper:Photo,remove:Photo}]}` |
 | `bulk_exact_recycle` | `{token,limit?}` | `{done,total,processed,recycled,skipped,bytes,errors:string[]}` |
-| `people` | `{}` | `[{id,name,faceId,count}]`. An empty name indicates an unnamed group. |
-| `person_faces` | `{id}` | `[{id,photoId}]` |
-| `face_suggestions` | `{id,strength?,limit?,newFirst?,retainFaceIds?}` | Ranked candidates for one named person, as `{items:[{faceId,photoId,photoHash,sourcePersonId,name,captured,strength}],total,strongTotal,weakerTotal,exampleCount}`. The selected strength is `strong` (default) or `weaker`. |
+| `people` | `{}` | `[{id,name,faceId,coverFaceId,count}]`. The effective cover is `faceId`. A null `coverFaceId` means automatic. An empty name indicates an unnamed group. |
+| `person_faces` | `{id}` | `[{id,photoId,name,captured}]` for available photos assigned to this person. |
+| `set_person_cover` | `{id,faceId}` | Saves a face assigned to the named person as their portrait. Pass null to restore automatic selection. Returns `{ok:true}`. |
+| `rescan_unnamed_faces` | `{}` | Compares eligible unnamed faces with current named profiles. Returns `{scannedFaces,scannedPhotos,namedProfiles,strongTotal,weakerTotal,totalNew,people:[{id,strongCount,weakerCount,newCount}]}`. Match totals count person–face pairs. Reading the results preserves assignments and notification state. |
+| `face_suggestions` | `{id,strength?,limit?,offset?,newFirst?,retainFaceIds?}` | Ranked candidates for one named person, as `{items:[{faceId,photoId,photoHash,sourcePersonId,name,captured,strength}],total,strongTotal,weakerTotal,exampleCount}`. The selected strength is `strong` (default) or `weaker`. Pass a zero-based offset to page through the ranked results. |
 | `match_suggestion_summary` | `{}` | `{totalNew,totalPending,people:[{id,newCount,count}]}` counts current strong matches per named person. |
 | `mark_match_suggestions_seen` | `{id,faceIds}` | `{ok:true,marked}` records which of up to 100 shown faces are still candidates for this person. |
 | `preview_match_batch` | `{id}` | `{token,id,count,conflicts}` freezes the eligible strong matches for one named person across all pages. |
@@ -77,7 +79,7 @@ The 1.5 worker adds the following operations. The existing album, photo and pers
 | Storage | `library_backup`, `library_restore` and `album_export` start background transfers. `storage_status` returns progress, errors or a completion receipt. `backup_info` reads a backup manifest. `apply_restore` opens a prepared catalogue. `cancel_prepared_restore` discards a preparation before application begins. |
 | Phone and video | `phone_start {path}`, `phone_status` and `phone_stop` control an explicitly opened transfer session. The local movie protocol serves byte ranges through a catalogue ID. |
 
-The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags`, `albums`, `timeline`, `text_index`, `phone` and `match_notice`. Album views react to album edits, photo availability and people changes. The People badge also responds to changes in review read state. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
+The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags`, `albums`, `timeline`, `text_index`, `phone`, `person_covers` and `match_notice`. Album views react to album edits, photo availability and people changes. The People badge also responds to changes in review read state. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
 
 The native folder picker returns an absolute directory path or null. `reveal_photo` opens the containing directory in Explorer using a catalogue photo ID. The local media protocol serves `thumb/{photoId}`, `preview/{photoId}` and `face/{faceId}`. Call `photo` to prepare a preview before displaying it.
 

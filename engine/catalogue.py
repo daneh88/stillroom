@@ -483,6 +483,9 @@ class Catalogue:
             return people_review.dispatch(db,self,method,p)
         if method == "people": return faces.people(db)
         if method == "person_faces": return faces.person_faces(db,int(p["id"]))
+        if method == "rescan_unnamed_faces":
+            db.execute("BEGIN")
+            return match_notice.rescan(db)
         if method == "match_suggestion_summary":
             db.execute("BEGIN")
             return match_notice.summary(db)
@@ -501,7 +504,8 @@ class Catalogue:
         if method == "face_suggestions":
             db.execute("BEGIN")
             return faces.find_suggestions(db,p["id"],p.get("limit",24),new_first=p.get("newFirst",False),
-                                          retain_face_ids=p.get("retainFaceIds",[]),strength=p.get("strength","strong"))
+                                          retain_face_ids=p.get("retainFaceIds",[]),strength=p.get("strength","strong"),
+                                          offset=p.get("offset",0))
         if method == "review_face_suggestion":
             with self.files_lock:
                 db.execute("BEGIN IMMEDIATE")

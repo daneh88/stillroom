@@ -50,6 +50,7 @@ class FaceReview(unittest.TestCase):
 
     def import_vector(self, sample):
         photo = self.db.execute("INSERT INTO photos DEFAULT VALUES").lastrowid
+        self.db.execute("UPDATE photos SET hash=? WHERE id=?",(str(photo),photo))
         self.engine._detect = lambda _: [(self.box,sample)]
         self.engine.process(self.db,photo,Image.new("RGB",(80,80)),str(photo))
         return self.db.execute("SELECT id,person_id FROM faces WHERE photo_id=?",(photo,)).fetchone()
@@ -144,17 +145,18 @@ class FaceReview(unittest.TestCase):
         first = self.face(unknown,vector(0,1,.45))
         second = self.face(unknown,vector(0,1,.45))
         for face in (first,second):
+            self.db.execute("UPDATE photos SET hash='same' WHERE id=(SELECT photo_id FROM faces WHERE id=?)",(face,))
             self.db.execute("INSERT INTO face_scans SELECT photo_id,'same' FROM faces WHERE id=?",(face,))
             Image.new("RGB",(12,12)).save(self.engine.crop_dir/f"{face}.jpg")
         faces.review_suggestion(self.db,target,second,unknown,"confirm")
-        photo = self.db.execute("INSERT INTO photos DEFAULT VALUES").lastrowid
+        photo = self.db.execute("INSERT INTO photos(hash) VALUES('same')").lastrowid
         self.assertTrue(self.engine.copy_cached(self.db,photo,"same"))
         self.assertEqual(self.db.execute("SELECT person_id FROM faces WHERE photo_id=?",(photo,)).fetchone()[0],target)
         # If the owner later separates that identical face, keep the new
         # conflicting copy unnamed. The previous photos keep their decisions.
         new_face = self.db.execute("SELECT id FROM faces WHERE photo_id=?",(photo,)).fetchone()[0]
         faces.split_face(self.db,new_face)
-        next_photo = self.db.execute("INSERT INTO photos DEFAULT VALUES").lastrowid
+        next_photo = self.db.execute("INSERT INTO photos(hash) VALUES('same')").lastrowid
         self.assertTrue(self.engine.copy_cached(self.db,next_photo,"same"))
         self.assertNotEqual(self.db.execute("SELECT person_id FROM faces WHERE photo_id=?",(next_photo,)).fetchone()[0],target)
         self.assertEqual(self.db.execute("SELECT person_id FROM faces WHERE id=?",(second,)).fetchone()[0],target)

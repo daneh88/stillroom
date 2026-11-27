@@ -10,6 +10,9 @@ MIN_SIMILARITY = 0.52
 MIN_LEAD = 0.035
 REVIEW_SIMILARITY = 0.38
 MAX_SUGGESTIONS = 100
+# While a changed file awaits analysis, its previous face crop and vector belong
+# to different bytes. Legacy rows with no scan record retain their usual behaviour.
+CURRENT_FACE_SCAN = "NOT EXISTS(SELECT 1 FROM face_scans s WHERE s.photo_id=ph.id AND s.content_hash<>ph.hash)"
 
 
 def init_schema(db):
@@ -32,14 +35,19 @@ def init_schema(db):
         id INTEGER PRIMARY KEY CHECK(id=1), revision BLOB NOT NULL)""")
     # The revision is transactional, including if an update subsequently rolls
     # back. Ordinary automatic assignments never invalidate the named profiles.
+    has_reference = "EXISTS(SELECT 1 FROM faces f JOIN face_examples e ON e.face_id=f.id WHERE f.photo_id={})"
     for trigger,change in (
         ("example_insert","AFTER INSERT ON face_examples"),
         ("example_delete","AFTER DELETE ON face_examples"),
         ("example_update","AFTER UPDATE OF person_id,embedding ON faces WHEN "
          "EXISTS(SELECT 1 FROM face_examples WHERE face_id=NEW.id)"),
         ("example_name","AFTER UPDATE OF name ON people WHEN (OLD.name='')<>(NEW.name='')"),
-        ("example_available","AFTER UPDATE OF available ON photos WHEN OLD.available<>NEW.available "
-         "AND EXISTS(SELECT 1 FROM faces f JOIN face_examples e ON e.face_id=f.id WHERE f.photo_id=NEW.id)"),
+        ("example_available","AFTER UPDATE OF available ON photos WHEN OLD.available<>NEW.available AND "+has_reference.format("NEW.id")),
+        ("example_file_hash","AFTER UPDATE OF hash ON photos WHEN OLD.hash<>NEW.hash AND "+has_reference.format("NEW.id")),
+        ("example_scan_hash","AFTER UPDATE OF content_hash ON face_scans WHEN OLD.content_hash<>NEW.content_hash AND "
+         +has_reference.format("NEW.photo_id")),
+        ("example_scan_added","AFTER INSERT ON face_scans WHEN "+has_reference.format("NEW.photo_id")),
+        ("example_scan_removed","AFTER DELETE ON face_scans WHEN "+has_reference.format("OLD.photo_id")),
     ):
         db.execute(f"CREATE TRIGGER IF NOT EXISTS {trigger} {change} BEGIN "
                    "UPDATE face_profile_state SET revision=randomblob(16) WHERE id=1; END")
@@ -89,10 +97,11 @@ def copy_assignment(db, digest, face, used_people):
 
 class NamedProfiles:
     def __init__(self, db):
-        rows = db.execute("""SELECT f.person_id, f.embedding, min(f.photo_id), max(f.photo_id)
+        rows = db.execute(f"""SELECT f.person_id, f.embedding, min(f.photo_id), max(f.photo_id)
             FROM face_examples e JOIN unignored_faces f ON f.id=e.face_id JOIN people p ON p.id=f.person_id
             JOIN photos ph ON ph.id=f.photo_id
-            WHERE p.name<>'' AND ph.available=1 GROUP BY f.person_id,f.embedding ORDER BY f.person_id""")
+            WHERE p.name<>'' AND ph.available=1 AND length(f.embedding)>0 AND {CURRENT_FACE_SCAN}
+            GROUP BY f.person_id,f.embedding ORDER BY f.person_id""")
         ids, offsets, vectors, sole_photo = [], [], [], []
         for person_id, embedding, first_photo, last_photo in rows:
             if not ids or ids[-1]!=person_id:
@@ -168,8 +177,13 @@ class ReviewMatch(NamedTuple):
     row: tuple
 
 
-def review_candidates(db, profiles, *, target=None, face_ids=None):
-    """With a target, stream both tiers. Without one, stream each clear winner for the badge."""
+ELIGIBLE_UNNAMED = f""" FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id JOIN people p ON p.id=f.person_id
+    WHERE p.name='' AND ph.available=1 AND length(f.embedding)>0
+    AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id) AND {CURRENT_FACE_SCAN}"""
+
+
+def review_candidates(db, profiles, *, target=None, face_ids=None, include_weaker=False):
+    """Stream both tiers for a target or rescan, and just clear winners for the badge."""
     if not profiles.ids:
         return
     occupied = {tuple(row) for row in db.execute("""SELECT f.photo_id,f.person_id FROM unignored_faces f
@@ -178,10 +192,7 @@ def review_candidates(db, profiles, *, target=None, face_ids=None):
         JOIN faces f ON f.id=d.face_id""")}
     dismissed_photos = {tuple(row) for row in db.execute(
         "SELECT content_hash,person_id FROM photo_match_dismissals")}
-    sql = """SELECT f.id,f.photo_id,f.person_id,ph.name,ph.captured,f.embedding,ph.hash
-        FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id JOIN people p ON p.id=f.person_id
-        WHERE p.name='' AND ph.available=1 AND length(f.embedding)>0
-        AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)"""
+    sql = "SELECT f.id,f.photo_id,f.person_id,ph.name,ph.captured,f.embedding,ph.hash" + ELIGIBLE_UNNAMED
     if face_ids is not None:
         sql += " AND f.id IN (" + ",".join("?" for _ in face_ids) + ")"
     cursor = db.execute(sql,face_ids or ())
@@ -195,13 +206,14 @@ def review_candidates(db, profiles, *, target=None, face_ids=None):
         runner_up = scores.max(axis=1)
         scores[indices,winners] = best
         clear = (best >= MIN_SIMILARITY) & (best-runner_up >= MIN_LEAD)
-        if target is None:
+        if target is None and not include_weaker:
             row_indices = np.flatnonzero(clear)
             person_indices = winners[row_indices]
         else:
-            selected = scores[:,target]
-            row_indices = np.flatnonzero((selected>=REVIEW_SIMILARITY) & (selected+MIN_LEAD>=best))
-            person_indices = np.full(len(row_indices),target)
+            selected = scores if target is None else scores[:,target:target+1]
+            row_indices, person_indices = np.nonzero((selected>=REVIEW_SIMILARITY) & (selected+MIN_LEAD>=best[:,None]))
+            if target is not None:
+                person_indices.fill(target)
         for i,j in zip(row_indices,person_indices):
             person = profiles.ids[j]
             row = rows[i]
@@ -222,11 +234,13 @@ def _rank(db, person_id, face_id=None):
     return ranked, profiles.reference_count(index)
 
 
-def find_suggestions(db, person_id, limit=16, *, strength="strong", new_first=False, retain_face_ids=()):
+def find_suggestions(db, person_id, limit=16, *, strength="strong", new_first=False, retain_face_ids=(), offset=0):
     if type(person_id) is not int or not 0 < person_id <= 2**63 - 1:
         raise ValueError("Choose an existing named person.")
     if type(limit) is not int or limit<1:
         raise ValueError("Choose a positive number of suggestions.")
+    if type(offset) is not int or offset<0:
+        raise ValueError("Choose a valid suggestion page.")
     if strength not in ("strong","weaker"):
         raise ValueError("Choose strong or weaker matches.")
     if type(new_first) is not bool:
@@ -244,7 +258,7 @@ def find_suggestions(db, person_id, limit=16, *, strength="strong", new_first=Fa
                                              (person_id,))}
         page.sort(key=lambda m:retained.get(m.row[0],len(retained)+(m.row[0] in seen)))
     items = []
-    for match in page[:min(limit,MAX_SUGGESTIONS)]:
+    for match in page[offset:offset+min(limit,MAX_SUGGESTIONS)]:
         face,photo,source,name,captured,_,digest = match.row
         items.append(dict(faceId=face,photoId=photo,sourcePersonId=source,name=name,captured=captured,
                           strength=strength,photoHash=digest))
@@ -281,10 +295,9 @@ def _review_photo(db, person_id, face_id, source_person_id, decision, digest, un
                    (*key,undo_token))
         return {"ok":True}
 
-    current = db.execute("""SELECT 1 FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id
+    current = db.execute(f"""SELECT 1 FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id
         JOIN people p ON p.id=f.person_id WHERE f.id=? AND p.id=? AND p.name=''
-        AND ph.available=1 AND ph.hash=? AND NOT EXISTS(SELECT 1 FROM face_scans s
-            WHERE s.photo_id=ph.id AND s.content_hash<>ph.hash)""",(face_id,source_person_id,digest)).fetchone()
+        AND ph.available=1 AND ph.hash=? AND {CURRENT_FACE_SCAN}""",(face_id,source_person_id,digest)).fetchone()
     if not current or (not existing and not _rank(db,person_id,face_id)[0]):
         raise ValueError("This suggestion has changed. Review the current suggestions.")
     if existing:

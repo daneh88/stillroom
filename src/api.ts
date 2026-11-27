@@ -6,10 +6,10 @@ export interface Photo {id:number;name:string;path:string;folder:string;captured
 export interface Root {id:number;path:string;mode:'index'|'copy';destination?:string;lastError?:string|null}
 export interface Folder {path:string;count:number}
 export interface Album {id:number;name:string;count:number;coverId:number|null;personIds:number[];peopleMode?:'any'|'all';tags?:string[];dateFrom?:string;dateTo?:string}
-export interface Person {id:number;name:string;faceId:number;count:number}
+export interface Person {id:number;name:string;faceId:number;coverFaceId:number|null;count:number}
 export interface PersonSuggestions {id:number;newCount:number;count:number}
 export interface SuggestionSummary {totalNew:number;totalPending:number;people:PersonSuggestions[]}
-export interface Face {id:number;photoId:number}
+export interface Face {id:number;photoId:number;name:string;captured:string}
 export interface Pair {a:Photo;b:Photo}
 export interface Job {state:'running'|'idle'|'paused'|'error';phase:string;done:number;total:number;errors:number;message:string}
 export interface Library {total:number;roots:Root[];job:Job;people:number;exact:number;similar:number}

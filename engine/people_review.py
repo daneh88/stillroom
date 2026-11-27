@@ -46,6 +46,21 @@ def set_hidden(db, person_id, hidden):
     return {"ok":True}
 
 
+def set_cover(db, person_id, face_id):
+    from face_matching import CURRENT_FACE_SCAN
+    if type(person_id) is not int or not db.execute("SELECT 1 FROM people WHERE id=? AND name<>''",(person_id,)).fetchone():
+        raise ValueError("Choose a named person first.")
+    if face_id is None:
+        db.execute("DELETE FROM person_covers WHERE person_id=?", (person_id,))
+    else:
+        if type(face_id) is not int or not db.execute(f"""SELECT 1 FROM unignored_faces f
+                JOIN photos ph ON ph.id=f.photo_id WHERE f.id=? AND f.person_id=? AND ph.available=1 AND {CURRENT_FACE_SCAN}""",
+                (face_id,person_id)).fetchone():
+            raise ValueError("Choose an available photo of this person.")
+        db.execute("INSERT OR REPLACE INTO person_covers(person_id,face_id) VALUES(?,?)", (person_id,face_id))
+    return {"ok":True}
+
+
 def recent(db, before):
     rows = db.execute("""SELECT b.id,b.name,b.created,count(*),sum(a.state='active')
         FROM (SELECT * FROM accepted_batches WHERE ? IS NULL OR id<? ORDER BY id DESC LIMIT 31) b
@@ -162,7 +177,7 @@ def manual_face(db, app, p):
 
 
 READS = {"hidden_people","recently_accepted","accepted_batch_items","photo_people"}
-WRITES = {"set_person_hidden","undo_face_acceptance","correct_photo_face","add_manual_face"}
+WRITES = {"set_person_hidden","set_person_cover","undo_face_acceptance","correct_photo_face","add_manual_face"}
 
 
 def dispatch(db, app, method, params):
@@ -179,6 +194,8 @@ def dispatch(db, app, method, params):
         db.execute("BEGIN IMMEDIATE")
         if method=="set_person_hidden":
             return set_hidden(db,params["id"],params.get("hidden"))
+        if method=="set_person_cover":
+            return set_cover(db,params["id"],params["faceId"])
         if method=="undo_face_acceptance":
             return undo(db,params["id"],params.get("faceId"))
         if method=="correct_photo_face":

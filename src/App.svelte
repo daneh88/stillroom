@@ -35,6 +35,7 @@
   try{const next=await call<Library>('status');if(!alive)return;
    library=next;starting=false;
    for(const key of dataDomains)if(batch.has(key))revisions[key]++;
+   if(batch.has('person_covers'))revisions.people++;
    if(batch.has('text_index')){textRevision++;if(query)revisions.photos++}
    if(batch.has('people')||batch.has('photos')||batch.has('match_notice'))summaryDirty=true;
    // Face analysis emits progress for each chunk. Count once it settles.

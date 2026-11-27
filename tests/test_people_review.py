@@ -60,6 +60,64 @@ class PeopleReviewTests(unittest.TestCase):
         self.library = Catalogue(self.data,ROOT/"engine/models")
         self.db = connect(self.library.database)
 
+    def test_person_cover_validates_choice_persists_and_falls_back(self):
+        self.call("name_person",id=self.source,name="Alex")
+        def portrait():
+            person = next(p for p in self.call("people") if p["id"]==self.source)
+            return person["faceId"],person["coverFaceId"]
+        def choose(face):
+            self.call("set_person_cover",id=self.source,faceId=face)
+        self.assertEqual(portrait(),(self.first,None))
+        choose(self.second)
+        self.restart()
+        self.assertEqual(portrait(),(self.second,self.second))
+        for foreign in (True,self.call("person_faces",id=self.target)[0]["id"]):
+            with self.assertRaises(ValueError):
+                choose(foreign)
+        photo = self.photo(self.second)
+        with self.db:
+            self.db.execute("UPDATE photos SET available=0 WHERE id=?",(photo,))
+        self.assertEqual(portrait(),(self.first,self.second))
+        with self.assertRaises(ValueError):
+            choose(self.second)
+        with self.db:
+            self.db.execute("UPDATE photos SET available=1 WHERE id=?",(photo,))
+        self.assertEqual(portrait(),(self.second,self.second))
+        with self.db:
+            self.db.execute("INSERT INTO face_scans VALUES(?,'previous contents')",(photo,))
+        self.assertEqual(portrait(),(self.first,self.second))
+        self.assertEqual([item["id"] for item in self.call("person_faces",id=self.source)],[self.first])
+        with self.assertRaises(ValueError):
+            choose(self.second)
+        with self.db:
+            self.db.execute("UPDATE face_scans SET content_hash=(SELECT hash FROM photos WHERE id=?) WHERE photo_id=?",
+                            (photo,photo))
+        self.assertEqual(portrait(),(self.second,self.second))
+        choose(None)
+        self.assertEqual(portrait(),(self.first,None))
+        choose(self.second)
+        self.call("split_face",faceId=self.second)
+        self.assertEqual(portrait(),(self.first,None))
+        unnamed = self.call("photo_people",id=photo)[0]["personId"]
+        with self.assertRaises(ValueError):
+            self.call("set_person_cover",id=unnamed,faceId=self.second)
+
+    def test_merging_named_people_preserves_the_intended_cover(self):
+        self.call("name_person",id=self.source,name="Alex")
+        self.call("set_person_cover",id=self.source,faceId=self.second)
+        self.call("merge_people",sourceId=self.source,targetId=self.target)
+        self.assertEqual(self.call("people")[0]["coverFaceId"],self.second)
+        with self.db:
+            group = self.group()
+            moved = self.face(group,.4)
+        self.call("name_person",id=group,name="Taylor")
+        self.call("set_person_cover",id=group,faceId=moved)
+        self.call("merge_people",sourceId=group,targetId=self.target)
+        self.assertEqual(self.call("people")[0]["coverFaceId"],self.second)
+        with self.db:
+            self.db.execute("DELETE FROM photos WHERE id=?",(self.photo(self.second),))
+        self.assertIsNone(self.call("people")[0]["coverFaceId"])
+
     def test_hide_reopen_restore_and_cached_import(self):
         preview = self.call("preview_match_batch",id=self.target)
         self.assertEqual(preview["count"],2)
@@ -154,7 +212,8 @@ class PeopleReviewTests(unittest.TestCase):
         for query in ("Jamie","Ja"):
             self.assertEqual(self.call("photos",query=query)["total"],1)
         self.assertFalse(self.call("photo_people",id=self.photo(self.first)))
-        self.assertEqual(self.call("person_faces",id=self.source),[{"id":third,"photoId":self.photo(third)}])
+        self.assertEqual(self.call("person_faces",id=self.source),[{"id":third,"photoId":self.photo(third),
+            "name":"photo-3.jpg","captured":"2020-01-01"}])
         with self.assertRaisesRegex(ValueError,"changed"):
             self.call("review_face_suggestion",id=self.target,faceId=self.first,sourcePersonId=self.source,decision="unignore")
         self.call("merge_people",sourceId=self.source,targetId=self.target)

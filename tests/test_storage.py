@@ -38,6 +38,8 @@ class StorageTests(unittest.TestCase):
         self.wait(lambda:self.call("status")["job"]["state"]=="idle" and self.call("status")["total"]==2)
         [person]=self.call("people")
         self.call("name_person",id=person["id"],name="Jo")
+        self.cover=self.call("person_faces",id=person["id"])[-1]["id"]
+        self.call("set_person_cover",id=person["id"],faceId=self.cover)
         self.album=self.call("create_album",name="Summer",personIds=[person["id"]])["id"]
         self.items=self.call("photos",album=self.album)["items"]
         self.assertEqual(len(self.items),2)
@@ -113,7 +115,8 @@ class StorageTests(unittest.TestCase):
         self.open_library()
         [restored_album]=self.call("albums")
         self.assertEqual((restored_album["id"],restored_album["count"]),(self.album,2))
-        self.assertEqual(self.call("people")[0]["name"],"Jo")
+        [person]=self.call("people")
+        self.assertEqual((person["name"],person["faceId"],person["coverFaceId"]),("Jo",self.cover,self.cover))
         rows=self.call("photos",album=self.album)["items"]
         self.assertEqual({i["id"] for i in rows},{i["id"] for i in self.items})
         for photo in rows:

@@ -116,6 +116,79 @@ class MatchNoticeTests(unittest.TestCase):
         self.assertEqual(match_notice.summary(self.db),{"totalNew":0,"totalPending":0,"people":[]})
         self.assertEqual(match_notice.mark_seen(self.db,self.alex,[candidate]),{"ok":True,"marked":0})
 
+    def test_rescan_uses_latest_references_preserves_decisions_and_reports_both_tiers(self):
+        group_photo = self.db.execute("INSERT INTO photos DEFAULT VALUES").lastrowid
+        seen = self.face(self.unknown,vector((0,1),(3,.4)),group_photo)
+        self.face(self.unknown,vector((0,1),(1,1)),group_photo)  # plausible for either person
+        match_notice.mark_seen(self.db,self.alex,[seen])
+        rejected = self.face(self.unknown,vector((0,1),(4,.6)))
+        faces.review_suggestion(self.db,self.alex,rejected,self.unknown,"dismiss")
+        for _ in range(2):
+            photo = self.db.execute("INSERT INTO photos(hash) VALUES('identical')").lastrowid
+            copy = self.face(self.unknown,vector((1,1),(5,.25)),photo)
+        faces.review_suggestion(self.db,self.robin,copy,self.unknown,"dismiss_photo",photo_hash="identical")
+        ignored = self.face(self.unknown,vector((1,1),(4,.3)))
+        faces.review_suggestion(self.db,self.robin,ignored,self.unknown,"ignore")
+        hidden = self.db.execute("INSERT INTO people DEFAULT VALUES").lastrowid
+        self.face(hidden,vector((1,1)))
+        self.db.execute("INSERT INTO hidden_people VALUES(?)",(hidden,))
+        missing = self.db.execute("INSERT INTO photos(available) VALUES(0)").lastrowid
+        self.face(self.unknown,vector((1,1)),missing)
+        occupied = self.db.execute("SELECT photo_id FROM faces WHERE person_id=?",(self.alex,)).fetchone()[0]
+        self.face(self.unknown,vector((0,1)),occupied)
+        self.face(self.unknown,b"")  # manually drawn region has no recognition vector
+        self.face(self.unknown,vector((2,1)))
+
+        writes = self.db.total_changes
+        report = match_notice.rescan(self.db)
+        self.assertEqual(report,dict(scannedFaces=7,scannedPhotos=6,namedProfiles=2,strongTotal=1,weakerTotal=2,
+            totalNew=0,people=[dict(id=self.alex,strongCount=1,weakerCount=1,newCount=0),
+                               dict(id=self.robin,strongCount=0,weakerCount=1,newCount=0)]))
+        self.assertEqual(self.db.total_changes,writes)
+        pat = self.named("Pat",2)
+        next_report = match_notice.rescan(self.db)
+        self.assertEqual(next_report["namedProfiles"],3)
+        self.assertEqual(next_report["people"],report["people"]+[dict(id=pat,strongCount=1,weakerCount=0,newCount=1)])
+        self.assertEqual(next_report["totalNew"],1)
+        self.assertEqual(match_notice.summary(self.db)["totalNew"],1)
+        self.db.execute("DELETE FROM face_examples")
+        empty = match_notice.rescan(self.db)
+        self.assertEqual(empty,dict(scannedFaces=0,scannedPhotos=0,namedProfiles=0,strongTotal=0,
+                                    weakerTotal=0,totalNew=0,people=[]))
+
+    def test_rescan_weaker_results_are_reviewable_beyond_one_hundred(self):
+        ids = [self.face(self.unknown,vector((0,1),(1,1))) for _ in range(116)]
+        report = match_notice.rescan(self.db)
+        self.assertEqual((report["strongTotal"],report["weakerTotal"]), (0,232))
+        first = faces.find_suggestions(self.db,self.alex,100,strength="weaker")
+        following = faces.find_suggestions(self.db,self.alex,100,strength="weaker",offset=100)
+        self.assertEqual([i["faceId"] for i in first["items"]+following["items"]],ids)
+        self.assertEqual((first["total"],following["total"]),(116,116))
+        for invalid in (-1,True,1.5):
+            with self.subTest(offset=invalid),self.assertRaises(ValueError):
+                faces.find_suggestions(self.db,self.alex,strength="weaker",offset=invalid)
+
+    def test_replaced_file_waits_for_current_faces_before_matching(self):
+        candidate = self.face(self.unknown,vector((0,1)))
+        photo = self.db.execute("SELECT photo_id FROM faces WHERE id=?",(candidate,)).fetchone()[0]
+        reference = self.db.execute("SELECT photo_id FROM faces WHERE person_id=?",(self.alex,)).fetchone()[0]
+        self.db.executemany("INSERT INTO face_scans VALUES(?,'test')",[(photo,),(reference,)])
+        engine = faces.FaceEngine(ROOT/"engine/models",self.path.parent)
+        self.assertIn(self.alex,engine.named_profiles(self.db).ids)
+        self.assertEqual(match_notice.rescan(self.db)["strongTotal"],1)
+        self.db.execute("UPDATE photos SET hash='new-file' WHERE id=?",(photo,))
+        self.assertEqual(match_notice.rescan(self.db)["scannedFaces"],0)
+        with self.assertRaisesRegex(ValueError,"changed"):
+            faces.review_suggestion(self.db,self.alex,candidate,self.unknown,"confirm")
+        self.db.execute("UPDATE face_scans SET content_hash='new-file' WHERE photo_id=?",(photo,))
+        self.db.execute("UPDATE photos SET hash='new-reference' WHERE id=?",(reference,))
+        self.assertNotIn(self.alex,engine.named_profiles(self.db).ids)
+        report = match_notice.rescan(self.db)
+        self.assertEqual((report["scannedFaces"],report["namedProfiles"],report["strongTotal"]),(1,1,0))
+        self.db.execute("UPDATE face_scans SET content_hash='new-reference' WHERE photo_id=?",(reference,))
+        self.assertIn(self.alex,engine.named_profiles(self.db).ids)
+        self.assertEqual(match_notice.rescan(self.db)["strongTotal"],1)
+
 
 if __name__=="__main__":
     unittest.main()

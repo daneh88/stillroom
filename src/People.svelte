@@ -5,6 +5,8 @@
  import Gallery from './Gallery.svelte';
  import FaceSuggestions from './FaceSuggestions.svelte';
  import AcceptedMatches from './AcceptedMatches.svelte';
+ import PersonCoverPicker from './PersonCoverPicker.svelte';
+ import UnnamedFaceScan from './UnnamedFaceScan.svelte';
  import Icon from './Icon.svelte';
  export let revision:number;
  export let suggestions:SuggestionSummary;
@@ -12,8 +14,9 @@
  export let warn:Warn;
  let people:Person[]=[],selected=0,faces:Face[]=[],modal:''|'name'|'merge'|'split'='',editing:Person|undefined,target=0,split=0,name='',busy=false,formError='',loading=true,version=0,faceVersion=0,faceLimit=36,groupLimit=36;
  let reviewing=false, reviewNewFirst=false;
+ let choosingCover=false,facesLoading=false,facesError='';
  let namingGrid:HTMLDivElement|undefined,peopleHeading:HTMLHeadingElement|undefined;
- let section:'people'|'hidden'|'history'='people',hidden:Person[]=[],hiddenVersion=0,hideBusy=false,hiddenLimit=36,hideNotice='';
+ let section:'people'|'hidden'|'history'|'rescan'='people',hidden:Person[]=[],hiddenVersion=0,hideBusy=false,hiddenLimit=36,hideNotice='';
  async function loadHidden(view:string,r:number){
    const read=++hiddenVersion;if(view!=='hidden')return;
    try{const rows=await call<Person[]>('hidden_people');if(read===hiddenVersion)hidden=rows}
@@ -42,11 +45,16 @@
   const read=++version;try{const groups=await call<Person[]>('people');if(read!==version)return;people=groups;if(selected&&!groups.some(p=>p.id===selected))selected=0;}catch(e){if(read===version)warn(e)}finally{if(read===version)loading=false}
  }
  async function loadFaces(id:number,r:number){
-  const read=++faceVersion;if(!id){faces=[];return}try{const result=await call<Face[]>('person_faces',{id});if(read===faceVersion)faces=result}catch(e){if(read===faceVersion)warn(e)}
+  const read=++faceVersion;facesError='';facesLoading=!!id;
+  if(!id){faces=[];return}
+  try{const result=await call<Face[]>('person_faces',{id});if(read===faceVersion)faces=result}
+  catch(e){if(read===faceVersion){facesError=explain(e);if(!choosingCover)warn(e)}}
+  finally{if(read===faceVersion)facesLoading=false}
  }
  $: refresh(revision);
  $: loadFaces(reviewing?0:selected,revision);
- function detail(p:Person){reviewing=false;selected=p.id;faceLimit=36;faces=[]}
+ function detail(p:Person){choosingCover=false;reviewing=false;selected=p.id;faceLimit=36;faces=[]}
+ function coverSaved(){choosingCover=false;void refresh(revision)}
  function reviewMatches(id:number,newFirst=false){selected=id;reviewNewFirst=newFirst;reviewing=true;faceLimit=36;window.scrollTo(0,0)}
  function edit(p:Person,mode:'name'|'merge'){editing=p;name=p.name||'';target=0;formError='';modal=mode}
  function separate(id:number){split=id;formError='';modal='split'}
@@ -84,7 +92,9 @@
  }
  onDestroy(()=>{version++;faceVersion++;hiddenVersion++});
 </script>
-{#if section==='history'}
+{#if section==='rescan'}
+ <UnnamedFaceScan {people} {inspect} {revision} back={()=>section='people'}/>
+{:else if section==='history'}
  <AcceptedMatches {revision} {inspect} back={()=>section='people'}/>
 {:else if section==='hidden'}
  <button class="back-link" on:click={()=>{section='people';hideNotice=''}}><Icon name="back" size={15}/>All people</button>
@@ -99,16 +109,19 @@
  {#key current.id}<FaceSuggestions person={current} {revision} {inspect} newFirst={reviewNewFirst} unseenCount={currentNew} back={()=>reviewing=false}/>{/key}
 {:else if current}
  <button class="back-link" on:click={()=>selected=0}><Icon name="back" size={15}/>All people</button>
- <header class="page-head person-detail"><img class="person-avatar" src={media('face',current.faceId)} alt=""/><div><h1>{current.name||'Unnamed person'}</h1><p>{countLabel(current.count,'photo')}</p></div><div class="button-row">{#if current.name}<button class="primary-btn" on:click={()=>reviewMatches(current!.id)}><Icon name="search" size={15}/>Find more photos of this person</button>{/if}<button class="soft-btn" on:click={()=>edit(current!, 'name')}><Icon name="edit" size={15}/>{current.name?'Edit name':'Name person'}</button>{#if people.length>1}<button class="soft-btn" on:click={()=>edit(current!,'merge')}><Icon name="merge" size={15}/>Merge</button>{/if}</div></header>
+ <header class="page-head person-detail"><img class="person-avatar" src={media('face',current.faceId)} alt=""/><div><h1>{current.name||'Unnamed person'}</h1><p>{countLabel(current.count,'photo')}</p></div><div class="button-row">{#if current.name}<button class="primary-btn" on:click={()=>reviewMatches(current!.id)}><Icon name="search" size={15}/>Find more photos of this person</button><button class="soft-btn" data-choose-person-cover on:click={()=>choosingCover=true}><Icon name="photo" size={15}/>Choose cover photo</button>{/if}<button class="soft-btn" on:click={()=>edit(current!, 'name')}><Icon name="edit" size={15}/>{current.name?'Edit name':'Name person'}</button>{#if people.length>1}<button class="soft-btn" on:click={()=>edit(current!,'merge')}><Icon name="merge" size={15}/>Merge</button>{/if}</div></header>
  <details class="face-review"><summary>Review face matches <span>{faces.length}</span></summary>
   <p>Open the original photo to inspect a match. Separate a face to start a new group.</p>
   <div class="face-strip">{#each faces.slice(0,faceLimit) as f (f.id)}<div><button class="face-thumb" aria-label="Open original photo" title="Open original photo" on:click={()=>inspect(f.photoId)}><img src={media('face',f.id)} alt="" loading="lazy"/></button>{#if faces.length>1}<button class="text-btn" on:click={()=>separate(f.id)}>Separate</button>{/if}</div>{/each}</div>
   {#if faces.length>faceLimit}<button class="soft-btn" on:click={()=>faceLimit+=36}>Show more faces</button>{/if}
  </details>
  <Gallery person={selected} {revision} {warn} {inspect}/>
+ {#if choosingCover&&current.name}
+  {#key current.id}<PersonCoverPicker person={current} {faces} loading={facesLoading} readError={facesError} retry={()=>loadFaces(selected,revision)} close={()=>choosingCover=false} saved={coverSaved}/>{/key}
+ {/if}
 {:else}
  <header class="page-head people-head"><div><h1 bind:this={peopleHeading} tabindex="-1">People</h1><p>{named.length} named {named.length===1?'person':'people'} <span class="middle-dot">·</span> {unknown.length} to review</p></div>
-  <div class="button-row"><button class="soft-btn" on:click={()=>section='history'}>Recently accepted</button><button class="soft-btn" on:click={()=>{section='hidden';hideNotice=''}}>Dismissed people</button></div>
+  <div class="button-row"><button class="primary-btn" data-rescan-unnamed on:click={()=>{section='rescan';window.scrollTo(0,0)}}><Icon name="refresh" size={15}/>Rescan unnamed faces</button><button class="soft-btn" on:click={()=>section='history'}>Recently accepted</button><button class="soft-btn" on:click={()=>{section='hidden';hideNotice=''}}>Dismissed people</button></div>
  </header>
  {#if hideNotice}<p role="status">{hideNotice}</p>{/if}
  {#if loading}<p class="loading">Loading people…</p>

@@ -25,7 +25,8 @@ class OfflineFaces(unittest.TestCase):
         self.addCleanup(lambda: self.db.close())
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("CREATE TABLE photos(id INTEGER PRIMARY KEY, available INTEGER DEFAULT 1)")
+        self.db.execute("CREATE TABLE photos(id INTEGER PRIMARY KEY, available INTEGER DEFAULT 1, "
+                        "name TEXT DEFAULT 'portrait.jpg', captured TEXT DEFAULT '2020-01-01', hash TEXT NOT NULL)")
         faces.init_schema(self.db)
         self.engine = faces.FaceEngine(MODELS, self.data)
 
@@ -33,7 +34,8 @@ class OfflineFaces(unittest.TestCase):
         path = FIXTURES / (name + ".jpg")
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO photos(id) VALUES(?)", (photo_id,))
+            self.db.execute("INSERT INTO photos(id,hash) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash",
+                            (photo_id,digest))
             with Image.open(path) as image:
                 self.engine.process(self.db, photo_id, image, digest)
 
@@ -64,13 +66,14 @@ class OfflineFaces(unittest.TestCase):
         self.assertEqual(before, faces.people(self.db))
         # File metadata edits can change a content hash without altering faces.
         with self.db, Image.open(FIXTURES / "outdoors.jpg") as image:
+            self.db.execute("UPDATE photos SET hash='new metadata' WHERE id=2")
             self.engine.process(self.db, 2, image, "new metadata")
         self.assertEqual(before, faces.people(self.db))
         split = next(p for p in before if p["faceId"] == second["id"])
         with self.db:
             faces.merge_people(self.db, split["id"], group["id"])
         merged = faces.people(self.db)
-        self.assertEqual(merged[0], dict(id=group["id"], name="Jo", faceId=original["id"], count=2))
+        self.assertEqual(merged[0], dict(id=group["id"], name="Jo", faceId=original["id"], coverFaceId=None, count=2))
         self.assertEqual(faces.person_faces(self.db, group["id"]), [original, second])
         with self.db:
             self.db.execute("UPDATE photos SET available=0 WHERE id=1")
@@ -88,6 +91,7 @@ class OfflineFaces(unittest.TestCase):
         self.assertEqual([p["count"] for p in people], [1, 1])
         self.assertEqual(faces.person_faces(self.db, known["id"])[0]["photoId"], 2)
         with self.db:
+            self.db.execute("UPDATE photos SET hash='blank' WHERE id=1")
             self.engine.process(self.db, 1, Image.new("RGB", (120, 90)), "blank")
         self.assertEqual(len(faces.people(self.db)), 1)
         self.assertEqual(self.db.execute(
@@ -104,7 +108,7 @@ class OfflineFaces(unittest.TestCase):
         digest = self.db.execute("SELECT content_hash FROM face_scans WHERE photo_id=1").fetchone()[0]
         group = faces.people(self.db)[0]
         with self.db:
-            self.db.execute("INSERT INTO photos(id) VALUES(2)")
+            self.db.execute("INSERT INTO photos(id,hash) VALUES(2,?)",(digest,))
             fresh = faces.FaceEngine(self.data/"missing-models",self.data)
             self.assertTrue(fresh.copy_cached(self.db,2,digest))
             items = faces.person_faces(self.db,group["id"])
@@ -134,7 +138,7 @@ class OfflineFaces(unittest.TestCase):
 
     def test_large_foreground_faces_are_recovered_without_duplicate_detections(self):
         for i,name in enumerate(("indoors","outdoors","beach"),1):
-            self.db.execute("INSERT INTO photos(id) VALUES(?)",(i,))
+            self.db.execute("INSERT INTO photos(id,hash) VALUES(?,?)",(i,name))
             with Image.open(FIXTURES/(name+".jpg")) as picture:
                 self.engine.process(self.db,i,picture.resize((1280,1280)),name)
         self.assertEqual([p["count"] for p in faces.people(self.db)],[2,1])

@@ -1,5 +1,13 @@
 # Stillroom 1.5 for Windows
 
+## Person covers and unnamed face rescans in 1.5.4
+
+The cover picker shows the original picture and the face crop used for the portrait. The desktop test chooses a different cover, reopens the library, checks the People card and then switches the profile back to automatic. Engine tests cover offline originals, reassigned faces, merged identities and backup restoration.
+
+The rescan compares existing unnamed faces with every named person who has reference faces. The desktop test opens weaker candidates, confirms one and checks that its new reference promotes another to a strong match. It then finds the strong match again after it has been seen and verifies that dismissing it removes it from the next scan. A larger fixture exercises seven pages of ranked results.
+
+On 27 November 2026 the packaged Windows app passed 49 desktop checks. The engine passed 60 tests and 21 subtests, Rust passed both host tests and Svelte reported zero errors and warnings. The installed host and all 211 engine and model files matched the tested build. All rows in the 27 checked catalogue tables and views matched the pre-upgrade backup.
+
 ## Dismissing a photo in 1.5.3
 
 The suggestion review offers **Dismiss face** for one detection and **Dismiss photo** for a picture in which the named person does not appear. The latter records the person and the file’s content hash. It covers every face in the photo, exact copies already in the library and identical files imported later. Other people’s reviews remain available. An immediate **Undo** reverses the photo decision and preserves earlier face decisions. Cropped or re-encoded versions can be reviewed separately.

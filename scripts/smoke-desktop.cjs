@@ -627,8 +627,25 @@ async function main() {
     await app.ready('document.querySelector("[data-face-suggestions]")?.innerText.includes("No strong matches right now")');
     await app.ready('!document.querySelector("[data-match-badge]")');
     assert.equal((await app.api('match_suggestion_summary')).totalPending,0);
-    await chooseStrength('weaker');
+    const openRescan=async()=>{
+      await nav('timeline');
+      await nav('people');
+      await app.click('[data-rescan-unnamed]');
+      await app.ready('document.querySelector("[data-rescan-results]")');
+    };
+    const joId=(await named('Jo')).id;
+    const scanPerson='[data-rescan-person="'+joId+'"]';
+    await openRescan();
+    await app.click('[data-rescan-tier="weaker"]');
+    await screenshot('rescan-unnamed',scanPerson+' img');
+    await app.click(scanPerson);
     await expectTier('weaker',2);
+    await app.click('[data-back-to-rescan]');
+    await app.click('[data-rescan-tier="weaker"]');
+    await app.click(scanPerson);
+    await expectTier('weaker',2);
+    assert.equal((await named('Jo')).count,1);
+    pass('A rescan compares existing unnamed faces across the library and opens both weaker candidates for review without assigning either.');
     assert.equal(await app.evaluate('!!document.querySelector("[data-accept-all]")'),false);
     await screenshot('face-suggestions','article[data-face-id] img');
     await app.click('[aria-label="Open full photo small-print.jpg"]');
@@ -641,6 +658,12 @@ async function main() {
     await chooseStrength('strong');
     await app.ready('document.querySelector('+quote(reviewCard('faded-print.jpg')+'[data-strength="strong"]')+')');
     assert.deepEqual((await app.api('person_faces',{id:pair.id})).map(f=>f.photoId),[photoId('faded-print.jpg')]);
+    await waitFor(async()=>(await app.api('match_suggestion_summary')).totalNew===0,'the displayed strong match to be marked seen');
+    await openRescan();
+    await app.click(scanPerson);
+    await expectTier('strong',1);
+    assert.equal((await app.api('match_suggestion_summary')).totalNew,0);
+    pass('The rescan finds the strong match promoted by a new confirmed example even after it has been seen, without reviving its notification.');
     pass('Two weaker faces stay outside the default view, badge and bulk action. Confirming one individually promotes the other to a strong match.');
     await app.click(reviewCard('faded-print.jpg')+' [data-ignore-face]');
     await app.ready('document.querySelector("[data-undo-ignore]") && !document.querySelector(".match-card") && !document.querySelector("dialog[open]")');
@@ -656,10 +679,40 @@ async function main() {
     await app.ready('document.querySelector('+quote(reviewCard('faded-print.jpg')+'[data-strength="strong"]')+')');
     await app.click(reviewCard('faded-print.jpg')+' [data-dismiss-face]');
     await app.ready('document.querySelector("[data-face-suggestions]")?.innerText.includes("No suggestions right now")');
+    const noMatches=await app.api('rescan_unnamed_faces');
+    assert.equal(noMatches.strongTotal+noMatches.weakerTotal,0);
+    const openJoProfile=async()=>{
+      await nav('timeline');
+      await nav('people');
+      await app.clickWhere('Array.from(document.querySelectorAll(".person-card")).find(b=>b.querySelector("strong").innerText==="Jo")','Jo profile');
+      await app.ready('document.querySelector("[data-choose-person-cover]")');
+    };
+    const automaticCover=(await named('Jo')).faceId;
+    const chosenCover=(await app.api('person_faces',{id:joId})).find(f=>f.id!==automaticCover).id;
+    const coverImage=faceId=>'decodeURIComponent(document.querySelector(".person-avatar")?.src||"").split(/[?#]/)[0].endsWith('+quote('/face/'+faceId)+')';
+    await openJoProfile();
+    await app.click('[data-choose-person-cover]');
+    await app.click('[data-cover-face="'+chosenCover+'"]');
+    await screenshot('person-cover','[data-cover-face] img');
+    await app.click('[data-save-cover]');
+    await closeDialog();
+    await app.ready(coverImage(chosenCover));
+    assert.equal((await named('Jo')).coverFaceId,chosenCover);
     assert.deepEqual(app.failures,[]);
     await app.close();app=null;
     app=await launch(exe,reviewProfile);
     await app.ready('document.querySelector(".photo-tile")');
+    await nav('people');
+    await app.ready('Array.from(document.querySelectorAll(".person-card")).some(c=>c.querySelector("strong")?.innerText==="Jo" && decodeURIComponent(c.querySelector("img").src).split(/[?#]/)[0].endsWith('+quote('/face/'+chosenCover)+'))');
+    await openJoProfile();
+    await app.ready(coverImage(chosenCover));
+    await app.click('[data-choose-person-cover]');
+    await app.click('[data-cover-automatic]');
+    await app.click('[data-save-cover]');
+    await closeDialog();
+    await app.ready(coverImage(automaticCover));
+    assert.equal((await named('Jo')).coverFaceId,null);
+    pass('A chosen cover updates the person profile immediately, appears on the People card after restart and can be reset to automatic.');
     await showSuggestions();
     await app.ready('document.querySelector("[data-face-suggestions]")?.innerText.includes("No suggestions right now")');
     assert.equal((await named('Jo')).count,2);
@@ -766,6 +819,24 @@ async function main() {
     assert.equal((await named('Jo')).count,1);
     assert.equal((await counts()).totalPending,106);
     pass('After a restart the notice opens the next 16 unseen faces. Cancelling the full 106-match preview leaves every candidate pending.');
+    await openRescan();
+    await app.click('[data-rescan-person="'+bulkPerson.id+'"]');
+    const browsed=new Set();
+    for(let page=0;page<7;page++){
+      await expectTier('strong',page===6?10:16);
+      const pageIds=await app.evaluate('Array.from(document.querySelectorAll(".match-card"),card=>Number(card.dataset.faceId))');
+      assert.ok(pageIds.every(id=>!browsed.has(id)));
+      pageIds.forEach(id=>browsed.add(id));
+      if(page<6){
+        await app.click('[data-match-next]');
+        await app.ready('document.querySelector(".match-card") && Number(document.querySelector(".match-card").dataset.faceId)!=='+pageIds[0]);
+      }
+    }
+    assert.equal(browsed.size,106);
+    assert.equal((await named('Jo')).count,1);
+    await app.click('[data-match-prev]');
+    await expectTier('strong',16);
+    pass('The rescan review can browse all 106 ranked faces across seven pages without having to accept or dismiss a match.');
     await app.click('[data-accept-all]');
     await app.click('[data-confirm-match-batch]');
     await closeDialog();

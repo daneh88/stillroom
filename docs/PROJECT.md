@@ -4,13 +4,15 @@ Stillroom is a Windows x64 desktop application for organising photos stored on l
 
 ## Product
 
-The interface uses warm paper and forest green, an original stacked-photo mark, Instrument Serif headings and DM Sans controls. The catalogue has six views.
+The interface uses warm paper and forest green, the Silverprint S mark, Instrument Serif headings and DM Sans controls. Shared design tokens in `src/tokens.css` define light and dark mode, and Windows 11 Mica sits behind the sidebar. The catalogue has eight views.
 
 | View | Purpose |
 | --- | --- |
-| Timeline | Browse by capture date, search the library, inspect a preview and reveal its original in Explorer. |
+| Timeline | Browse by capture date, search the library, inspect a preview and reveal its original in Explorer. A row of memories leads the full library view. |
+| Memories | On this day, this time of year over the years, people through the years, trips and the best of each year. |
 | Albums | Mix hand-picked photos with rules that include current and future photos of selected people. |
 | People | Review face groups, name new people, assign matches to existing people, merge groups and separate incorrect matches. |
+| Places | An offline world map with thumbnail pins, a country and town list, place search and Set location. |
 | Tags | Browse locally recognised visual subjects and filter photos by tag. Contextual suggestions are labelled in the interface. |
 | Folders | Browse the real directories containing the indexed or managed originals. |
 | Duplicates | Review exact and similar pairs individually or preview and recycle verified exact copies in bulk. |
@@ -26,6 +28,8 @@ The worker emits `library-changed` with a revision and the affected domains. The
 Windows filesystem notifications monitor available **Index in place** roots recursively while the desktop application is open. The watcher coalesces related events and queues a rescan of the affected root. Use **Rescan folders** for changes made while Stillroom was closed or after reconnecting an unavailable source. Dated imports remain explicit. To watch a managed destination independently, add that destination as an indexed root.
 
 Exact bulk recycling takes a preview token, processes a frozen list in batches and rechecks the original files on disk. Files protected by **Keep both** are preserved. The completion response includes skipped files and errors. The API contract describes the catalogue operations, events and local media URLs. [Desktop API](API.md)
+
+Version 1.7 reads GPS from EXIF and from QuickTime and MP4 metadata, and names places from a bundled GeoNames gazetteer without any network access. Locations live in side tables (`photo_locations`, `location_overrides`, `places`, `metadata_checked`), so earlier catalogues upgrade in place. A resumable background step checks photos indexed by earlier versions; files it cannot read are counted and retried in the next session. The map is a small canvas renderer over the bundled Natural Earth country outlines. Memories are scored from the catalogue on demand; the worker reuses the last answer until a commit changes the catalogue, and the interface refreshes them at most every 15 seconds while changes stream in. `scripts/benchmark-places-memories.py` times these reads on a generated library.
 
 ## Verification record
 

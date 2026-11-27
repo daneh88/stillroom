@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS metadata_checked(photo_id INTEGER PRIMARY KEY REFEREN
   content_hash TEXT NOT NULL,version TEXT NOT NULL);
 """
 VERSION = "meta-1"
+# A file that could not be read (offline drive, locked or damaged file) is recorded with this
+# version so it is counted and shown, and retried once at the start of each session.
+UNREADABLE = VERSION + ":unreadable"
 GPS_IFD = 0x8825
 NEARBY_KM = 40.0
 
@@ -267,17 +270,22 @@ class Backfill:
     def __init__(self, app):
         self.app = app
         self.done = False
+        self.retried = False
 
     def step(self, db):
         if self.done:
             return False
         if db.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0] == "1":
             return False
+        if not self.retried:
+            with db:
+                db.execute("DELETE FROM metadata_checked WHERE version=?", (UNREADABLE,))
+            self.retried = True
         rows = db.execute("""SELECT p.*,EXISTS(SELECT 1 FROM video_files v WHERE v.photo_id=p.id) video,
               (SELECT captured FROM capture_overrides o WHERE o.photo_id=p.id AND o.content_hash=p.hash) corrected
               FROM photos p WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM metadata_checked m
-              WHERE m.photo_id=p.id AND m.content_hash=p.hash AND m.version=?) ORDER BY p.id LIMIT ?""",
-                          (VERSION, self.BATCH)).fetchall()
+              WHERE m.photo_id=p.id AND m.content_hash=p.hash AND m.version IN (?,?)) ORDER BY p.id LIMIT ?""",
+                          (VERSION, UNREADABLE, self.BATCH)).fetchall()
         if not rows:
             self.done = True
             return False
@@ -291,7 +299,9 @@ class Backfill:
                     from catalogue import checked_file
                     found, captured = read_file(checked_file(row), bool(row["video"]))
                 except Exception:
-                    found, captured = None, None
+                    db.execute("INSERT OR REPLACE INTO metadata_checked VALUES(?,?,?)", (row["id"], row["hash"], UNREADABLE))
+                    changed.add("places")
+                    continue
                 else:
                     store(db, gazetteer, row["id"], row["hash"], found, "video" if row["video"] else "exif")
                     if found:
@@ -361,9 +371,11 @@ def dispatch(app, db, method, p):
             WHERE {VISIBLE} GROUP BY pl.id ORDER BY n DESC,pl.label LIMIT 300""").fetchall()
         missing = db.execute(f"SELECT COUNT(*) FROM photos p WHERE {VISIBLE} AND p.id NOT IN (SELECT photo_id FROM photo_locations)").fetchone()[0]
         pending = db.execute("""SELECT COUNT(*) FROM photos p WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM metadata_checked m
-            WHERE m.photo_id=p.id AND m.content_hash=p.hash AND m.version=?)""", (VERSION,)).fetchone()[0]
+            WHERE m.photo_id=p.id AND m.content_hash=p.hash AND m.version IN (?,?))""", (VERSION, UNREADABLE)).fetchone()[0]
+        unreadable = db.execute("""SELECT COUNT(*) FROM photos p JOIN metadata_checked m ON m.photo_id=p.id
+            AND m.content_hash=p.hash WHERE p.available=1 AND m.version=?""", (UNREADABLE,)).fetchone()[0]
         return {"countries": [dict(r) for r in countries], "places": [dict(r) for r in towns],
-                "missing": missing, "pending": pending}
+                "missing": missing, "pending": pending, "unreadable": unreadable}
     if method == "place_search":
         text = str(p.get("text") or "").strip()
         db.execute("BEGIN")

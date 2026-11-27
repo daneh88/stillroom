@@ -148,6 +148,29 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.call("places_summary")["countries"][0]["country"], "Spain")
         self.assertEqual(self.call("photos")["items"][0]["captured"], "2016-05-01T10:00:00")
 
+    def test_backfill_counts_unreadable_files_and_retries_next_session(self):
+        photo(self.source / "gone.jpg", 41.3851, 2.1734, "2016:05:01 10:00:00")
+        self.ingest()
+        with self.library.files_lock, closing(connect(self.library.database)) as db, db:
+            db.execute("DELETE FROM photo_locations")
+            db.execute("DELETE FROM metadata_checked")
+            # The file changed on disk after indexing, so the backfill cannot trust it.
+            db.execute("UPDATE photos SET mtime=mtime+1")
+            self.library.metadata.done = False
+        self.library.wake.set()
+        wait_for(lambda: self.call("places_summary")["unreadable"] == 1)
+        summary = self.call("places_summary")
+        self.assertEqual(summary["pending"], 0)
+        self.assertEqual(summary["countries"], [])
+        # A new session clears the failure and reads the file again once it is trustworthy.
+        with self.library.files_lock, closing(connect(self.library.database)) as db, db:
+            db.execute("UPDATE photos SET mtime=mtime-1")
+        self.library.metadata.done = False
+        self.library.metadata.retried = False
+        self.library.wake.set()
+        wait_for(lambda: self.call("places_summary")["countries"])
+        self.assertEqual(self.call("places_summary")["unreadable"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -273,6 +273,8 @@ class Catalogue:
         self.status_watch = sqlite3.connect(self.database,check_same_thread=False)
         self.status_version = None
         self.status_value = None
+        self.memories_key = None
+        self.memories_value = None
         self.engine = None
         self.tagger = None
         from scanning import run_scanner
@@ -330,6 +332,17 @@ class Catalogue:
                 self.status_value = self._read_status(db)
                 self.status_version = version
             return self.status_value
+
+    def memories(self, db, params):
+        # Memories score the whole library (about 0.6 s at 50,000 photos), so the last
+        # answer is reused until a commit changes the catalogue, as status does above.
+        today = memories.parse_today(params)
+        with self.status_lock:
+            key = (today, self.status_watch.execute("PRAGMA data_version").fetchone()[0])
+        if key != self.memories_key:
+            self.memories_value = memories.memories(db, today)
+            self.memories_key = key
+        return self.memories_value
 
     def _read_status(self, db):
         roots = [dict(r) for r in db.execute("""SELECT r.id,r.path,r.mode,r.destination,
@@ -439,7 +452,8 @@ class Catalogue:
             return self.transfers.start({"library_backup":"backup","library_restore":"restore","album_export":"export"}[method],p)
         if method in ("albums","create_album","update_album","delete_album","album_add","album_remove"):
             return albums.dispatch(db,method,p)
-        if method in memories.READS or method in memories.WRITES:
+        if method == "memories": return self.memories(db,p)
+        if method in memories.WRITES:
             return memories.dispatch(db,method,p)
         if method in places.READS or method in places.WRITES:
             return places.dispatch(self,db,method,p)

@@ -8,7 +8,7 @@
  import LocationPicker from './LocationPicker.svelte';
  import MemoryStrip from './MemoryStrip.svelte';
  import MemoryViewer from './MemoryViewer.svelte';
- import {today,type MemoriesResult,type MemoryCard} from './api';
+ import {throttle,today,type MemoriesResult,type MemoryCard} from './api';
  import TimelineFilters from './TimelineFilters.svelte';
 
  export let query='',order:'oldest'|'newest'='newest',revision=0,emptyTitle='No photos found',emptyText='';
@@ -116,8 +116,13 @@
  let locating=false;
  // Memories lead the full library view, as in a family album opened at today's date.
  let memoryCards:MemoryCard[]=[],playing:MemoryCard|undefined,memoryVersion=0;
- async function loadMemories(_:number){try{memoryCards=(await call<MemoriesResult>('memories',{today:today()})).strip}catch{memoryCards=[]}}
- $: loadMemories(revision+memoryVersion);
+ async function loadMemories(){try{memoryCards=(await call<MemoriesResult>('memories',{today:today()})).strip}catch{memoryCards=[]}}
+ // Memories score the whole library, so a stream of changes during an import refreshes the strip
+ // at most every 15 s; hiding a memory refreshes it at once.
+ const memoryLoad=throttle(loadMemories,15000);
+ const requestMemories=(_:number,now=false)=>memoryLoad.request(now);
+ $: requestMemories(revision);
+ $: requestMemories(memoryVersion,true);
  $: showMemories=collection==='library'&&!query&&!ruleCount(rule)&&memoryCards.length>0;
  // The strip changes where the grid starts, so measure again once it is drawn.
  $: if(showMemories!==undefined)tick().then(measure);
@@ -125,7 +130,7 @@
  // Thumbnails fade in once decoded instead of popping in.
  function loaded(event:Event){(event.currentTarget as HTMLImageElement).classList.add('loaded')}
  onMount(()=>{measure()});
- onDestroy(()=>{alive=false;serial++;clearTimeout(timer);cancelAnimationFrame(frame)});
+ onDestroy(()=>{alive=false;serial++;clearTimeout(timer);cancelAnimationFrame(frame);memoryLoad.cancel()});
 </script>
 <svelte:window on:scroll={measure} on:resize={measure}/>
 {#if showMemories}<section class="timeline-memories" aria-label="Memories"><MemoryStrip cards={memoryCards} open={c=>playing=c}/></section>{/if}

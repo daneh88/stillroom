@@ -19,7 +19,7 @@ export type View='timeline'|'memories'|'albums'|'people'|'places'|'folders'|'dup
 export type MapPoint=[id:number,lat:number,lon:number,favourite:number,place:number|null];
 export interface PlaceCount {id:number;label:string;town:string;region:string;country:string;n:number;lat:number;lon:number;cover:number}
 export interface CountryCount {country:string;country_code:string;n:number;lat:number;lon:number;cover:number}
-export interface PlacesSummary {countries:CountryCount[];places:PlaceCount[];missing:number;pending:number}
+export interface PlacesSummary {countries:CountryCount[];places:PlaceCount[];missing:number;pending:number;unreadable:number}
 export interface PlaceHit {label:string;lat:number;lon:number;id?:number;n?:number}
 export interface Focus {lat:number;lon:number;zoom?:number;place?:number;label?:string}
 export type Warn=(error:unknown)=>void;
@@ -42,6 +42,16 @@ export const countLabel=(n:number,word:string,plural=word+'s')=>num(n)+' '+(n===
 export const matchLabel=(n:number)=>num(n)+(n===1?' match':' matches');
 export interface MemoryCard {key:string;kind:'on-this-day'|'over-the-years'|'people'|'trip'|'year';title:string;subtitle:string;coverId:number;photoIds:number[];count:number;dateFrom:string;dateTo:string}
 export interface MemoriesResult {today:string;strip:MemoryCard[];groups:{title:string;cards:MemoryCard[]}[]}
+/** Run at most once per `ms`: a burst of requests collapses into one trailing run.
+ *  `request(true)` runs straight away, for changes the person made themselves. */
+export function throttle(run:()=>void,ms:number){
+ let last=0,timer:ReturnType<typeof setTimeout>|undefined;
+ return {
+  request(now=false){clearTimeout(timer);timer=setTimeout(()=>{last=Date.now();run()},now?0:Math.max(0,last+ms-Date.now()))},
+  cancel(){clearTimeout(timer)}
+ };
+}
+
 /** The local calendar day, so memories follow the owner's clock. Tests may pin it. */
 export function today(){
  const pinned=(window as unknown as {__stillroomToday?:string}).__stillroomToday;

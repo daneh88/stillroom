@@ -13,7 +13,6 @@ import tags
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memory_hidden(key TEXT PRIMARY KEY, hidden_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 """
-READS = {"memories"}
 WRITES = {"hide_memory"}
 CARD_LIMIT = 40
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -42,18 +41,23 @@ class Library:
     """A one-pass snapshot of the photos memories can use."""
 
     def __init__(self, db):
-        rows = db.execute(f"""SELECT p.id,p.captured,p.hash,p.width,p.height,COALESCE(f.favourite,0) fav,
-              (SELECT COUNT(DISTINCT u.person_id) FROM unignored_faces u JOIN people g ON g.id=u.person_id
-               WHERE u.photo_id=p.id AND g.name<>'') named,
-              (SELECT COUNT(*) FROM unignored_faces u WHERE u.photo_id=p.id) faces,
+        # Face counts are aggregated once and joined, rather than counted per photo, which keeps
+        # this snapshot fast on large libraries (see scripts/benchmark-places-memories.py).
+        rows = db.execute(f"""WITH counts AS (SELECT u.photo_id,COUNT(*) faces,
+                COUNT(DISTINCT CASE WHEN g.name<>'' THEN g.id END) named
+                FROM unignored_faces u LEFT JOIN people g ON g.id=u.person_id GROUP BY u.photo_id)
+            SELECT p.id,p.captured,p.hash,p.width,p.height,COALESCE(f.favourite,0) fav,
+              COALESCE(c.named,0) named,COALESCE(c.faces,0) faces,
               l.lat,l.lon,pl.town,pl.region,pl.country
-            FROM photos p LEFT JOIN photo_flags f ON f.photo_id=p.id
+            FROM photos p LEFT JOIN counts c ON c.photo_id=p.id LEFT JOIN photo_flags f ON f.photo_id=p.id
             LEFT JOIN photo_locations l ON l.photo_id=p.id LEFT JOIN places pl ON pl.id=l.place_id
             WHERE p.available=1 AND COALESCE(f.archived,0)=0
               AND NOT EXISTS(SELECT 1 FROM video_files v WHERE v.photo_id=p.id)
               AND p.hash NOT IN (SELECT t.content_hash FROM photo_tags t JOIN tag_scans s USING(content_hash)
                                  WHERE s.model_version=? AND t.inferred=0 AND t.name IN ({",".join("?" * len(SKIP_TAGS))}))
-            ORDER BY p.captured,p.id""", (tags.MODEL_VERSION, *SKIP_TAGS)).fetchall()
+            """, (tags.MODEL_VERSION, *SKIP_TAGS)).fetchall()
+        # Sorted here: an ORDER BY makes SQLite walk the date index row by row, about 4x slower.
+        rows.sort(key=lambda r: (r["captured"] or "", r["id"]))
         self.photos = {}
         seen_hash = set()
         for r in rows:
@@ -246,12 +250,15 @@ def year_highlights(lib, today):
     return cards
 
 
-def memories(db, params):
+def parse_today(params):
     raw = str(params.get("today") or "")
     try:
-        today = date.fromisoformat(raw) if raw else date.today()
+        return date.fromisoformat(raw) if raw else date.today()
     except ValueError:
         raise ValueError("Use a YYYY-MM-DD date.") from None
+
+
+def memories(db, today):
     db.execute("BEGIN")
     hidden = {row[0] for row in db.execute("SELECT key FROM memory_hidden")}
     lib = Library(db)
@@ -271,8 +278,7 @@ def memories(db, params):
 
 
 def dispatch(db, method, params):
-    if method == "memories":
-        return memories(db, params)
+    """Writes only; Catalogue.memories serves the read so it can reuse the last answer."""
     if method == "hide_memory":
         key = str(params.get("key") or "")
         if not key or len(key) > 120:

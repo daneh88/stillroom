@@ -79,7 +79,27 @@ The 1.5 worker adds the following operations. The existing album, photo and pers
 | Storage | `library_backup`, `library_restore` and `album_export` start background transfers. `storage_status` returns progress, errors or a completion receipt. `backup_info` reads a backup manifest. `apply_restore` opens a prepared catalogue. `cancel_prepared_restore` discards a preparation before application begins. |
 | Phone and video | `phone_start {path}`, `phone_status` and `phone_stop` control an explicitly opened transfer session. The local movie protocol serves byte ranges through a catalogue ID. |
 
-The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags`, `albums`, `timeline`, `text_index`, `phone`, `person_covers` and `match_notice`. Album views react to album edits, photo availability and people changes. The People badge also responds to changes in review read state. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
+## Places and memories
+
+Version 1.7 adds the following operations. Everything runs offline: place names come from the bundled GeoNames list in `engine/models/places.tsv.gz`.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `map_points` | `{}` | `{points:[[id,lat,lon,favourite,placeId]]}` for every visible located photo, newest first. Arrays keep the payload small for large libraries. |
+| `map_labels` | `{}` | `{cities:[[name,lat,lon,population]]}` for towns of 40,000 people or more, largest first, used for map labels. |
+| `places_summary` | `{}` | `{countries:[{country,country_code,n,lat,lon,cover}],places:[{id,label,town,region,country,n,lat,lon,cover}],missing,pending,unreadable}`. `places` holds at most 300 towns. `missing` counts visible photos without a location, `pending` counts photos the background check has not read yet, and `unreadable` counts photos it could not read this session; those are retried when Stillroom next starts. |
+| `place_search` | `{text}` | `{library:[{id,label,lat,lon,n}],world:[{name,region,country,lat,lon,label,…}]}`. `library` holds places that already have photos (from 2 characters); `world` holds gazetteer matches. |
+| `set_location` | `{photoIds,lat,lon}` or `{photoIds,clear:true}` | `{ok:true,count}`. Saves a manual location for up to 5,000 photos, or removes it. A manual location survives rescans of the same file contents. |
+| `memories` | `{today?}` | `{today,strip:MemoryCard[],groups:[{title,cards:MemoryCard[]}]}`. `today` is `YYYY-MM-DD` and defaults to the PC's date. Groups are *On this day*, *People*, *Trips* and *Years*. The worker reuses the last answer until a commit changes the catalogue. |
+| `hide_memory` | `{key}` | `{ok:true}`. Hides one memory permanently. |
+
+`MemoryCard` contains `key,kind,title,subtitle,coverId,photoIds,count,dateFrom,dateTo` and, for trips on their anniversary week, `anniversary`. `kind` is `on-this-day`, `over-the-years`, `people`, `trip` or `year`. A card holds at most 40 photos; archived photos, screenshots, documents, videos and near-identical frames are left out.
+
+`photos` and `timeline_index` also accept `place` (a place ID), `bounds` (`[south,west,north,east]`, which may cross the date line), `country` and `located:false`. Text search matches place names. `photo` includes `location:{lat,lon,label,source,placeId}` or null, where `source` is `exif`, `video` or `manual`.
+
+The native command `window_material {dark}` applies Windows 11 Mica behind the window and returns `"mica"`, or an empty string where Mica is unavailable.
+
+The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags`, `albums`, `timeline`, `text_index`, `phone`, `person_covers`, `match_notice`, `places` and `memories`. Album views react to album edits, photo availability and people changes. The People badge also responds to changes in review read state. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
 
 The native folder picker returns an absolute directory path or null. `reveal_photo` opens the containing directory in Explorer using a catalogue photo ID. The local media protocol serves `thumb/{photoId}`, `preview/{photoId}` and `face/{faceId}`. Call `photo` to prepare a preview before displaying it.
 

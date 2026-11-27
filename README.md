@@ -1,6 +1,6 @@
-# Stillroom 1.5
+# Stillroom 1.7
 
-Stillroom is a local photo and video library for Windows x64. Browse by date, person, folder or visual tag. Face recognition, text recognition and tagging run on your PC.
+Stillroom is a local photo and video library for Windows x64. Browse by date, person, place, folder or visual tag, and revisit memories from earlier years. Face recognition, text recognition, tagging and place names run on your PC.
 
 ## Start your library
 
@@ -20,6 +20,13 @@ For a phone import, open **Import photos → From phone** and choose a receiving
 - **People** shows named groups and faces that need review. Choose **Name group**, type part of an existing name and select the matching person. After you name an unnamed group, Stillroom returns to **Needs a name** with the next group ready. Saving the same name with different capitalisation or surrounding spaces also assigns the group to that person. For older libraries with several people who share a name, select the intended suggestion explicitly. Open a person to edit their name, merge groups, or use **Review face matches** and **Separate** to correct an assignment.
 - **Tags** lists locally recognised subjects. Select a tag to see matching photos, or choose a tag from the photo preview. Examples include *Beach*, *Football* and *Dogs*. *Holiday* is marked as a suggestion because travel context is inferred. Some photos receive no tag.
 - **Folders** shows physical directories and filenames. Choose a folder to inspect its contents. The library updates open views when a scan or an edit changes their contents.
+
+## Memories and places
+
+- **Memories** appear as a row of cards at the top of the Timeline when you view all photos, and the **Memories** page in the sidebar collects them: *On this day* in earlier years (or the same week when the day has none), this time of year *over the years*, named people *through the years*, trips away from home and the *best of each year*. Open a card for a full-screen story that moves on by itself. Pause it, step through it with the arrow keys, view all its photos as a grid, or choose **Hide this memory** to remove it for good. Archived photos, screenshots, documents and near-identical shots are left out.
+- **Places** shows photos with a location as thumbnail pins on a world map that works offline. Scroll or pinch to zoom, select a pin to list its photos, or choose a country or town from the side panel. Searching the library for a town, region or country also finds its photos. The photo preview names the place a photo was taken; select the name to open it on the map.
+- **Set location.** On the Timeline, choose **Select**, pick photos and choose **Set location** to search for a town and save it, or choose **Remove location**. A location you set is kept when the folder is rescanned.
+- Locations are read from photo EXIF and from iPhone and Android videos. Photos indexed by an earlier version are checked again in the background; this adds locations and repairs dates that had fallen back to the file's modified time. The Places page reports photos it couldn't read, which are tried again the next time Stillroom starts. Town names come from the bundled GeoNames list (CC BY 4.0), and nothing is sent anywhere.
 
 ## Find more photos of a person
 
@@ -79,7 +86,7 @@ Run this command in PowerShell from the project directory.
 .\scripts\build-windows.ps1
 ```
 
-The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.5_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.7.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
 
 ## Project files
 

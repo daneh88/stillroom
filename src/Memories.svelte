@@ -2,13 +2,19 @@
  import MemoryStrip from './MemoryStrip.svelte';
  import MemoryViewer from './MemoryViewer.svelte';
  import Icon from './Icon.svelte';
- import {call,today,type Inspect,type MemoriesResult,type MemoryCard,type Warn} from './api';
+ import {onDestroy} from 'svelte';
+ import {call,throttle,today,type Inspect,type MemoriesResult,type MemoryCard,type Warn} from './api';
  export let revision:number;
  export let inspect:Inspect;
  export let warn:Warn;
  let result:MemoriesResult|undefined,playing:MemoryCard|undefined,local=0;
- async function load(_:number){try{result=await call<MemoriesResult>('memories',{today:today()})}catch(e){warn(e)}}
- $: load(revision+local);
+ async function load(){try{result=await call<MemoriesResult>('memories',{today:today()})}catch(e){warn(e)}}
+ // As on the Timeline: library changes refresh at most every 15 s, hiding refreshes at once.
+ const loader=throttle(load,15000);
+ const request=(_:number,now=false)=>loader.request(now);
+ $: request(revision);
+ $: request(local,true);
+ onDestroy(loader.cancel);
  $: groups=result?.groups.filter(g=>g.cards.length)??[];
 </script>
 <header class="page-head"><div><h1>Memories</h1><p><Icon name="memories" size={16}/>Moments from your library, chosen on this PC</p></div></header>

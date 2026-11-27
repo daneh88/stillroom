@@ -57,6 +57,7 @@
  </div>
 </header>
 {#if summary?.pending}<p class="notice" role="status"><Icon name="refresh" size={15}/>Reading locations from {countLabel(summary.pending,'photo')} in the background.</p>{/if}
+{#if summary?.unreadable}<p class="notice" role="status" data-unreadable><Icon name="drive" size={15}/>{countLabel(summary.unreadable,'photo')} couldn’t be read for a location. Reconnect their drive or use Rescan folders in Local library, and Stillroom will try again next time it starts.</p>{/if}
 
 <div class="places-layout">
  <div class="map-frame">

@@ -5,13 +5,14 @@ export interface Tag {name:string;count:number;inferred:boolean}
 export interface Photo {id:number;name:string;path:string;folder:string;captured:string;width:number;height:number;bytes:number;format:string;tags?:PhotoTag[]}
 export interface Root {id:number;path:string;mode:'index'|'copy';destination?:string;lastError?:string|null}
 export interface Folder {path:string;count:number}
+export interface Album {id:number;name:string;count:number;coverId:number|null;personIds:number[]}
 export interface Person {id:number;name:string;faceId:number;count:number}
 export interface Face {id:number;photoId:number}
 export interface Pair {a:Photo;b:Photo}
 export interface Job {state:'running'|'idle'|'paused'|'error';phase:string;done:number;total:number;errors:number;message:string}
 export interface Library {total:number;roots:Root[];job:Job;people:number;exact:number;similar:number}
 export interface Page<T> {items:T[];total:number}
-export type View='timeline'|'people'|'folders'|'duplicates'|'tags';
+export type View='timeline'|'albums'|'people'|'folders'|'duplicates'|'tags';
 export type Warn=(error:unknown)=>void;
 export type Inspect=(id:number,items?:Photo[])=>void;
 export const call=<T>(method:string,params:Record<string,unknown>={})=>invoke<T>('api',{method,params});

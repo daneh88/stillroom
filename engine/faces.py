@@ -283,7 +283,7 @@ def _tidy_name(value):
     return " ".join(unicodedata.normalize("NFKC", value).split())
 
 
-def name_person(db, person_id, name):
+def name_person(db, person_id, name, on_merge=None):
     if not isinstance(name, str):
         raise ValueError("Enter a person's name.")
     name = _tidy_name(name)
@@ -301,18 +301,20 @@ def name_person(db, person_id, name):
         if len(matches) > 1:
             raise ValueError("Several groups already have that name. Use Merge to choose the person.")
         if matches:
-            merge_people(db,person_id,matches[0])
+            merge_people(db,person_id,matches[0],on_merge=on_merge)
             return {"ok":True,"id":matches[0]}
     db.execute("UPDATE people SET name=? WHERE id=?", (name,person_id))
     return {"ok": True, "id":person_id}
 
 
-def merge_people(db, source_id, target_id):
+def merge_people(db, source_id, target_id, on_merge=None):
     if source_id == target_id or db.execute(
         "SELECT count(*) FROM people WHERE id IN (?,?)", (source_id, target_id)
     ).fetchone()[0] != 2:
         raise ValueError("Choose two different existing people to merge.")
     db.execute("UPDATE faces SET person_id=? WHERE person_id=?", (target_id, source_id))
+    if on_merge:
+        on_merge(db,source_id,target_id)
     db.execute("DELETE FROM people WHERE id=?", (source_id,))
     return {"ok": True}
 

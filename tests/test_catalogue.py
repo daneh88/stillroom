@@ -55,6 +55,106 @@ class CatalogueTest(unittest.TestCase):
         self.call("import",path=str(self.source),**{"mode":"index",**extra})
         return self.finish()
 
+    def test_album_manual_and_recognised_photos_across_new_imports(self):
+        portraits = ROOT/"tests"/"fixtures"/"faces"
+        shutil.copy2(portraits/"indoors.jpg",self.source/"first portrait.jpg")
+        Image.new("RGB",(100,80),"teal").save(self.source/"postcard.jpg")
+        self.assertEqual(self.ingest()["job"]["errors"],0)
+        photos = {p["name"]:p["id"] for p in self.call("photos")["items"]}
+        jo, = self.call("people")
+        self.call("name_person",id=jo["id"],name="Jo")
+        postcard = photos["postcard.jpg"]
+        first = photos["first portrait.jpg"]
+        album = self.call("create_album",name=" Family ",personIds=[jo["id"],jo["id"]],photoIds=[postcard])["id"]
+        page = lambda **params: self.call("photos",album=album,**params)
+        self.assertEqual({p["id"] for p in page()["items"]},{first,postcard})
+        self.call("album_add",id=album,photoIds=[first,first])
+        self.assertEqual(page()["total"],2)
+        self.library.close()
+        self.library = Catalogue(self.base/"data",MODELS)
+        second_folder = self.base/"Later"
+        second_folder.mkdir()
+        for name in ("outdoors","beach"):
+            shutil.copy2(portraits/(name+".jpg"),second_folder/(name+".jpg"))
+        self.call("import",mode="index",path=str(second_folder))
+        self.assertEqual(self.finish()["job"]["errors"],0)
+        self.assertEqual(page()["total"],3)
+        later, = page(query="outdoors")["items"]
+        self.assertEqual(page(query="beach")["total"],0)
+        self.assertEqual(page(limit=1,offset=1)["total"],3)
+        self.assertEqual(page(order="oldest")["items"],list(reversed(page()["items"])))
+        self.assertEqual(self.call("albums"),[{
+            "id":album,"name":"Family","count":3,"coverId":page()["items"][0]["id"],"personIds":[jo["id"]],
+        }])
+        self.call("album_remove",id=album,photoIds=[later["id"]])
+        self.call("update_album",id=album,name="Family walks",personIds=[])
+        self.assertEqual({p["id"] for p in page()["items"]},{first,postcard})
+        self.call("update_album",id=album,name="Family walks",personIds=[jo["id"]])
+        self.assertEqual(page()["total"],2)
+        self.call("album_add",id=album,photoIds=[later["id"]])
+        self.assertEqual(page()["total"],3)
+        second_root = next(r for r in self.call("status")["roots"] if r["path"]==str(second_folder))
+        self.call("remove_root",id=second_root["id"])
+        self.assertEqual(page()["total"],2)
+        self.call("import",mode="index",path=str(second_folder))
+        self.assertEqual(self.finish()["job"]["errors"],0)
+        self.assertEqual(page(query="outdoors")["items"][0]["id"],later["id"])
+        self.assertEqual(page()["total"],3)
+        self.call("delete_album",id=album)
+        self.assertEqual(self.call("albums"),[])
+        with self.assertRaisesRegex(ValueError,"album no longer exists"):
+            page()
+        self.assertEqual(self.call("photos")["total"],4)
+        self.assertEqual((second_folder/"outdoors.jpg").read_bytes(),(portraits/"outdoors.jpg").read_bytes())
+
+    def test_album_rules_follow_merges_and_splits(self):
+        for name in ("outdoors","beach","indoors"):
+            shutil.copy2(FIXTURE.with_name(name+".jpg"), self.source/(name+".jpg"))
+        self.assertEqual(self.ingest()["job"]["errors"],0)
+        jo, other = self.call("people")
+        self.call("name_person",id=jo["id"],name="Jo")
+        source_album = self.call("create_album",name="One",personIds=[other["id"]])["id"]
+        union = self.call("create_album",name="Both",personIds=[other["id"],jo["id"]])["id"]
+        self.assertEqual(self.call("photos",album=source_album)["total"],1)
+        self.assertEqual(self.call("photos",album=union)["total"],3)
+        self.call("name_person",id=other["id"],name="Jo")
+        for info in self.call("albums"):
+            self.assertEqual((info["personIds"],info["count"]),([jo["id"]],3))
+        face = self.call("person_faces",id=jo["id"])[0]
+        self.call("album_add",id=source_album,photoIds=[face["photoId"]])
+        self.call("split_face",faceId=face["id"])
+        self.assertEqual(self.call("photos",album=union)["total"],2)
+        self.assertEqual(self.call("photos",album=source_album)["total"],3)
+        split = next(p for p in self.call("people") if p["id"]!=jo["id"])
+        self.call("update_album",id=union,name="Renamed",personIds=[split["id"]])
+        self.call("merge_people",sourceId=split["id"],targetId=jo["id"])
+        summary = next(a for a in self.call("albums") if a["id"]==union)
+        self.assertEqual((summary["personIds"],summary["count"],summary["name"]),([jo["id"]],3,"Renamed"))
+
+    def test_album_writes_are_atomic_and_idempotent(self):
+        Image.new("RGB",(40,50)).save(self.source/"postcard.jpg")
+        self.assertEqual(self.ingest()["job"]["errors"],0)
+        photo, = self.call("photos")["items"]
+        with self.assertRaisesRegex(ValueError,"no longer available"):
+            self.call("create_album",name="Rejected",photoIds=[photo["id"],999999])
+        with self.assertRaisesRegex(ValueError,"no longer exists"):
+            self.call("create_album",name="Rejected",personIds=[999999])
+        self.assertEqual(self.call("albums"),[])
+        album = self.call("create_album",name="Manual")["id"]
+        self.assertEqual(self.call("albums"),[dict(id=album,name="Manual",count=0,coverId=None,personIds=[])])
+        with self.assertRaisesRegex(ValueError,"no longer exists"):
+            self.call("update_album",id=album,name="Changed",personIds=[999999])
+        self.assertEqual(self.call("albums")[0]["name"],"Manual")
+        with self.assertRaisesRegex(ValueError,"no longer available"):
+            self.call("album_add",id=album,photoIds=[photo["id"],999999])
+        self.assertEqual(self.call("albums")[0]["count"],0)
+        for _ in range(2):
+            self.call("album_add",id=album,photoIds=[photo["id"],photo["id"]])
+        self.assertEqual(self.call("albums")[0]["count"],1)
+        for _ in range(2):
+            self.call("album_remove",id=album,photoIds=[photo["id"]])
+        self.assertEqual(self.call("albums")[0]["count"],0)
+
     def test_faces_search_dedup_dates_and_recycling(self):
         # The source and its lower-quality derivative are real, separately encoded images.
         with Image.open(FIXTURE) as image:

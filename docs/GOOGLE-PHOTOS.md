@@ -1,10 +1,10 @@
-# Google Photos features beyond Stillroom 1.1
+# Google Photos and Stillroom
 
 Comparison checked against Google Photos Help on 27 November 2026. Stillroom focuses on an offline Windows library of still photographs. Google offers a wider set of mobile, online and editing tools. Some Google features depend on the device, region or account.
 
 | Feature | What Google Photos adds | Fit for Stillroom |
 | --- | --- | --- |
-| Albums | Organise a selection spanning several dates and folders. Live albums can add selected people or pets automatically. [Albums](https://support.google.com/photos/answer/6128849?hl=en-GB) | **Best next addition.** A local album could group a holiday, family or project while each original stays in its existing folder. |
+| Albums | Organise a selection spanning several dates and folders. Live albums can add selected people or pets automatically. [Albums](https://support.google.com/photos/answer/6128849?hl=en-GB) | Stillroom 1.2 supports manual albums and automatic additions for selected people, including future imports. Pet recognition is available in Google Photos on supported accounts. |
 | Photo stacks | Group similar shots and choose a top pick while keeping the other frames. [Photo stacks](https://support.google.com/photos/answer/14169846?hl=en-GB) | Useful for bursts. Stillroom currently offers side-by-side duplicate review. |
 | Document and conversational search | Search for text in photos and ask questions about the collection. Ask Photos is an opt-in Gemini feature with eligibility restrictions. [Photo search](https://support.google.com/photos/answer/15235862?hl=en-GB) · [Ask Photos](https://support.google.com/photos/answer/15318661?hl=en-GB) | Local text recognition would make receipts and screenshots searchable. Stillroom currently searches filenames, paths, dates, people and visual tags. |
 | Places map | Browse geotagged photos on a map and manage location information. [Location tools](https://support.google.com/photos/answer/6153599?hl=en-GB) | A local trip map could use GPS already embedded in originals. |

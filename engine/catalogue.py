@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from uuid import uuid4
 
+import albums
 import faces
 import media
 import tags
@@ -173,6 +174,7 @@ class Catalogue:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
             faces.init_schema(db)
+            db.executescript(albums.SCHEMA)
             tags.init_schema(db)
             setup_search(db)
             previous = db.execute("SELECT value FROM settings WHERE key='semantic_version'").fetchone()
@@ -277,6 +279,10 @@ class Catalogue:
     def photos(self, db, params):
         parts = ["p.available=1"]
         values = []
+        if params.get("album") is not None:
+            db.execute("BEGIN")
+            values.append(albums.require_album(db, params["album"]))
+            parts.append("p.id IN (SELECT photo_id FROM album_members WHERE album_id=?)")
         if params.get("folder"):
             parts.append("p.folder_key=?")
             values.append(media.key(params["folder"]))
@@ -335,6 +341,8 @@ class Catalogue:
         return result
 
     def dispatch(self, db, method, p):
+        if method in ("albums","create_album","update_album","delete_album","album_add","album_remove"):
+            return albums.dispatch(db,method,p)
         if method == "status": return self.status(db)
         if method == "photos": return self.photos(db,p)
         if method == "duplicates": return self.duplicates(db,p)
@@ -401,8 +409,8 @@ class Catalogue:
         if method == "person_faces": return faces.person_faces(db,int(p["id"]))
         if method in ("name_person","merge_people","split_face"):
             with self.files_lock:
-                if method == "name_person": result = faces.name_person(db,int(p["id"]),p["name"])
-                elif method == "merge_people": result = faces.merge_people(db,int(p["sourceId"]),int(p["targetId"]))
+                if method == "name_person": result = faces.name_person(db,int(p["id"]),p["name"],on_merge=albums.merge_person)
+                elif method == "merge_people": result = faces.merge_people(db,int(p["sourceId"]),int(p["targetId"]),on_merge=albums.merge_person)
                 else: result = faces.split_face(db,int(p["faceId"]))
                 db.commit()
                 return result

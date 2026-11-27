@@ -1,4 +1,4 @@
-# Stillroom 1.1
+# Stillroom 1.2
 
 Stillroom is an offline photo library for Windows x64. Browse photos by date, person, physical folder or visual tag. Review exact copies in bulk and compare similar images side by side. The photo files, catalogue, face recognition and automatic tagging stay on your PC.
 
@@ -17,6 +17,14 @@ Open **Local library** at the foot of the sidebar for progress, errors, source r
 - **People** shows named groups and faces that need review. Choose **Name group**, type part of an existing name and select the matching person. Saving the same name with different capitalisation or surrounding spaces also assigns the group to that person. For older libraries with several people who share a name, select the intended suggestion explicitly. Open a person to edit their name, merge groups, or use **Review face matches** and **Separate** to correct an assignment.
 - **Tags** lists locally recognised subjects. Select a tag to see matching photos, or choose a tag from the photo preview. Examples include *Beach*, *Football* and *Dogs*. *Holiday* is marked as a suggestion because travel context is inferred. Some photos receive no tag.
 - **Folders** shows physical directories and filenames. Choose a folder to inspect its contents. The library updates open views when a scan or an edit changes their contents.
+
+## Make an album
+
+Open **Albums** and create an album. Give it a name and, if you want automatic additions, choose one or more people. A photo joins the album when Stillroom recognises **any** selected person. The rule applies to the existing library and to future imports as face recognition finishes.
+
+Use **Add photos** inside an album to select pictures by hand. You can also open a photo anywhere in the library and choose **Add to album**. Manual choices and people rules work together. A photo appears once in each album even if it qualifies in several ways.
+
+You can rename an album or change its people later. A manually added photo stays when you change a people rule. Removing a photo from the album hides it from that album until you add it back. Deleting an album removes its organisation and preserves all the photos on disk.
 
 ## Review duplicates
 
@@ -40,11 +48,12 @@ Run this command in PowerShell from the project directory.
 .\scripts\build-windows.ps1
 ```
 
-The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.1.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.2.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
 
 ## Project files
 
 - [Project and implementation record](docs/PROJECT.md)
+- [1.2 release verification](docs/VERIFICATION-1.2.md)
 - [1.1 release verification](docs/VERIFICATION-1.1.md)
 - [Google Photos feature comparison](docs/GOOGLE-PHOTOS.md)
 - [Desktop API contract](docs/API.md)

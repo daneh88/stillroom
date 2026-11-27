@@ -8,7 +8,7 @@ The frontend calls the Tauri command `api` with `{method,params}`. The Rust host
 | `import` | `{path,mode,destination?}` | `{ok:true}` queues a selected source. Modes are `index` and `copy`. Copy mode requires a separate destination directory. |
 | `remove_root` | `{id}` | `{ok:true}` stops tracking a source and preserves files and overlapping source memberships. |
 | `rescan`, `pause`, `resume` | `{}` | `{ok:true}` |
-| `photos` | `{query?,folder?,person?,tag?,offset?,limit?,order?}` | `{items:Photo[],total}` with a default page of 100 and maximum of 300. Ordering accepts `newest` and `oldest`. |
+| `photos` | `{query?,folder?,person?,tag?,album?,offset?,limit?,order?}` | `{items:Photo[],total}` with a default page of 100 and maximum of 300. Ordering accepts `newest` and `oldest`. An album ID filters by its current members and combines with the other filters. |
 | `photo` | `{id}` | Photo with a prepared preview and `tags:PhotoTag[]` |
 | `folders` | `{}` | `[{path,count}]` |
 | `tags` | `{}` | `[{name,count,inferred}]` across available files |
@@ -22,10 +22,23 @@ The frontend calls the Tauri command `api` with `{method,params}`. The Rust host
 | `name_person` | `{id,name}` | `{ok:true,id}` returns the resulting person ID. Entering an existing unambiguous name merges the group into that person. An ambiguous existing name returns an error. |
 | `merge_people` | `{sourceId,targetId}` | `{ok:true}` |
 | `split_face` | `{faceId}` | `{ok:true}` assigns the face to a new unnamed group. |
+| `albums` | `{}` | `[{id,name,count,coverId,personIds}]` sorted by album name and then ID. |
+| `create_album` | `{name,personIds?,photoIds?}` | `{id}` creates the album and saves initial people and manually selected photos in one transaction. |
+| `update_album` | `{id,name,personIds}` | `{id}` replaces the name and people rules and retains all manual choices. |
+| `album_add`, `album_remove` | `{id,photoIds}` | `{ok:true}` explicitly includes or excludes the specified photos in one album. |
+| `delete_album` | `{id}` | `{ok:true}` removes the album and its rules. Originals stay in the catalogue and on disk. |
 
 `Photo` contains `id,name,path,folder,captured,width,height,bytes,format`. Capture time is local ISO date/time. `PhotoTag` contains `name,inferred,score`. The score is a cosine-similarity value. A broad inferred tag such as Holiday expresses a visual suggestion. A named tag filter uses case-insensitive equality. Text queries support substrings in paths, dates, person names and tag names.
 
 Each source in `status.roots` has `id,path,mode,destination,lastError`. Job state is `idle`, `running`, `paused` or `error`. The job also reports `phase,done,total,errors,message`. Progress counts refer to the current phase. The tag upgrade scans cached thumbnails and shares classifications across files with the same content digest.
+
+## Albums
+
+Album names accept 1–200 characters after trimming. Each album has its own positive ID. Its members include the available photos explicitly added and the available photos containing any selected person. A photo with multiple matching faces appears once. The newest member supplies the cover, with higher photo IDs breaking capture-time ties. An empty album returns a null cover.
+
+Person matches use current face assignments. Existing and newly recognised photos appear automatically. Renaming a person preserves the rule, merging groups transfers their rules to the surviving identity, and separating a face updates membership according to its new group. Removing a photo from an album saves an exclusion even if the person still matches. Adding the photo again clears that exclusion and includes it independently of future people-rule changes. Hidden or disconnected photos return when their catalogue IDs become available again.
+
+Creating an album or editing a selection validates all submitted IDs. An unavailable photo or a deleted person causes the entire operation to roll back. Duplicate IDs and repeated add or remove operations are safe. The library stores album membership in SQLite.
 
 ## Exact-copy cleanup
 
@@ -37,7 +50,7 @@ For progress updates, pass `limit:12` and reuse the same token until `done`. Tot
 
 ## Live updates and native commands
 
-The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people` and `tags`. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
+The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags` and `albums`. Album views react to album edits, photo availability and people changes. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
 
 The native folder picker returns an absolute directory path or null. `reveal_photo` opens the containing directory in Explorer using a catalogue photo ID. The local media protocol serves `thumb/{photoId}`, `preview/{photoId}` and `face/{faceId}`. Call `photo` to prepare a preview before displaying it.
 

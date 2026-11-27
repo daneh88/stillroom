@@ -2,14 +2,15 @@
  import {onMount} from 'svelte';
  import {listen,type UnlistenFn} from '@tauri-apps/api/event';
  import Tags from './Tags.svelte';
+ import Albums from './Albums.svelte';
  import {call,explain,num,countLabel,type View,type Photo,type Library,type Root} from './api';
  import Icon from './Icon.svelte';import Gallery from './Gallery.svelte';import Import from './Import.svelte';import People from './People.svelte';import Folders from './Folders.svelte';import Duplicates from './Duplicates.svelte';import Lightbox from './Lightbox.svelte';import Modal from './Modal.svelte';
- const views:View[]=['timeline','people','tags','folders','duplicates'];
+ const views:View[]=['timeline','albums','people','tags','folders','duplicates'];
  const title=(v:string)=>v.charAt(0).toUpperCase()+v.slice(1);
  let view:View='timeline',library:Library|undefined,error='',query='',selectedTag='',order:'newest'|'oldest'='newest',showImport=false,showLibrary=false,search:HTMLInputElement,preview=0,items:Photo[]=[],starting=true,jobBusy=false,refreshing=false,alive=true;
- const dataDomains=['photos','people','tags','folders','duplicates'] as const;
+ const dataDomains=['photos','people','tags','folders','duplicates','albums'] as const;
  type Domain=typeof dataDomains[number];
- let revisions:Record<Domain,number>={photos:0,people:0,tags:0,folders:0,duplicates:0};
+ let revisions:Record<Domain,number>={photos:0,people:0,tags:0,folders:0,duplicates:0,albums:0};
  const dirty=new Set<string>();
  let eventTimer:ReturnType<typeof setTimeout>|undefined;
  let removing:Root|undefined,sourceError='',sourceBusy=false;
@@ -35,7 +36,7 @@
  }
  function status(force=false){requestChange(force?dataDomains:[])}
  function openImport(){showLibrary=false;showImport=true}
- function imported(){showImport=false;query='';go('timeline')}
+ function imported(){showImport=false;query='';if(view!=='albums')go('timeline')}
  function inspect(id:number,photos:Photo[]=[]){preview=id;items=photos}
  function fromHash(){const v=location.hash.slice(1) as View;view=views.includes(v)?v:'timeline'}
  function go(v:View){selectedTag='';if(v!==view||query){query='';view=v;location.hash=v}window.scrollTo(0,0)}
@@ -77,6 +78,7 @@
    <section class="welcome"><div class="welcome-copy"><h2>Bring your photos<br/>into Stillroom.</h2><p>Choose a folder on your PC to start your timeline. Keep your files where they are, or organise copies by date.</p><button class="primary-btn" on:click={openImport}><Icon name="folders" size={16}/>Choose a folder</button></div>
    <div class="prints" aria-hidden="true"><div class="print back"><img src="/welcome/fern.webp" alt=""/></div><div class="print middle"><img src="/welcome/sailing.webp" alt=""/></div><div class="print front"><img src="/welcome/coast.webp" alt=""/></div></div></section>
   {:else}<Gallery {query} {order} revision={revisions.photos+(query?revisions.tags+revisions.people:0)} {inspect} {warn} emptyTitle={query?'No matching photos':running?'Indexing your photos':'No photos found'} emptyText={query?'Try a filename, folder path, tag or person’s name.':running?'Photos appear as the scan progresses.':'Add a folder containing supported images, or rescan your sources.'}/>{/if}
+ {:else if view==='albums'}<Albums revision={revisions.albums+revisions.people+revisions.photos} peopleRevision={revisions.people} {inspect} {warn}/>
  {:else if view==='people'}<People revision={revisions.people+revisions.photos} {inspect} {warn}/>
  {:else if view==='tags'}<Tags bind:selected={selectedTag} revision={revisions.tags+revisions.photos} {inspect} {warn}/>
  {:else if view==='folders'}<Folders revision={revisions.folders+revisions.photos} roots={library.roots} {inspect} {warn} add={openImport}/>

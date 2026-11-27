@@ -413,10 +413,44 @@ async function main() {
     await app.button('Save name');
     await closeDialog();
     assert.equal((await named('Jo')).count,1);
+
+    const albumName='Days with Jo', renamedAlbum='Family album';
+    const openAlbum = name => app.click('.album-card[aria-label="Open '+name+'"]');
+    const expectAlbum = async (name,files) => {
+      await app.ready('document.querySelector(".album-detail h1")?.innerText==='+quote(name));
+      await app.ready('JSON.stringify(Array.from(document.querySelectorAll(".photo-tile"),e=>e.title).sort())==='+
+        quote(JSON.stringify([...files].sort())));
+      await app.ready('document.querySelector("[data-album-count]")?.textContent.includes('+quote(files.length+' photo'+(files.length===1?'':'s'))+')');
+    };
+    const chooseJo = () => app.click('dialog label:has(input[aria-label="Jo"])');
+    const pickAlbumPhoto = async (action,file) => {
+      await app.button(action);
+      await app.focusText('input[aria-label="Search photos"]',file);
+      await app.click('dialog button[aria-label="Select '+file+'"]');
+      await app.button(action==='Add photos'?'Add to album':'Remove from album');
+      await closeDialog();
+    };
+    await nav('albums');
+    await app.button('New album');
+    await app.focusText('input[name=albumName]',albumName);
+    await chooseJo();
+    await app.button('Create album');
+    await closeDialog();
+    await expectAlbum(albumName,['first-portrait.jpg']);
+    const [album]=await app.api('albums');
+    assert.equal(album.name,albumName);
+    assert.deepEqual(album.personIds,[firstGroup.id]);
+    pass('Creating a people album through the form immediately includes the existing matching portrait.');
     assert.deepEqual(app.failures,[]);
     await app.close();app=null;
     app=await launch(exe,family);
+    await app.ready('document.querySelector(".photo-tile")');
+    await nav('albums');
+    await openAlbum(albumName);
+    await expectAlbum(albumName,['first-portrait.jpg']);
     await importPortraits(second);
+    await expectAlbum(albumName,['first-portrait.jpg','later-portrait.jpg']);
+    pass('The open album acquires a new matching portrait from the second import and excludes the unrelated face without a reload.');
     await nav('people');
     await app.clickWhere('Array.from(document.querySelectorAll(".person-card")).find(b=>b.innerText.includes("Jo"))','Jo after the later import');
     await app.ready('document.querySelectorAll(".photo-tile").length===2');
@@ -425,6 +459,93 @@ async function main() {
     assert.equal((await groups()).filter(group=>!group.name && group.count===1).length,1);
     assert.deepEqual(app.failures,[]);
     pass('After a restart a different portrait in a second import automatically joins the previously named Jo group; a different person remains unnamed.');
+
+    await nav('albums');
+    await openAlbum(albumName);
+    await pickAlbumPhoto('Add photos','another-person.jpg');
+    const allPortraits=['first-portrait.jpg','later-portrait.jpg','another-person.jpg'];
+    await expectAlbum(albumName,allPortraits);
+    await app.button('Edit album');
+    await app.focusText('input[name=albumName]',renamedAlbum);
+    await chooseJo();
+    await app.button('Save changes');
+    await closeDialog();
+    await expectAlbum(renamedAlbum,['another-person.jpg']);
+    pass('A manually added photo survives renaming the album and switching off its person rule.');
+
+    await nav('timeline');
+    await app.click('.photo-tile[title="first-portrait.jpg"]');
+    await app.button('Add to album');
+    await app.click('dialog [data-add-to-album="'+album.id+'"]');
+    await app.ready('!document.querySelector(\'dialog[open][aria-label="Add to album"]\')');
+    await app.click('[aria-label="Close preview"]');
+    await closeDialog();
+    await nav('albums');
+    await openAlbum(renamedAlbum);
+    await expectAlbum(renamedAlbum,['another-person.jpg','first-portrait.jpg']);
+    await app.button('Edit album');
+    await chooseJo();
+    await app.button('Save changes');
+    await closeDialog();
+    await expectAlbum(renamedAlbum,allPortraits);
+    await screenshot('album-detail','.photo-tile img');
+    pass('Adding from the photo preview works in a manual album; a manual photo which also matches a person appears exactly once.');
+
+    await pickAlbumPhoto('Remove photos','later-portrait.jpg');
+    await expectAlbum(renamedAlbum,['another-person.jpg','first-portrait.jpg']);
+    assert.deepEqual(app.failures,[]);
+    await app.close();app=null;
+    app=await launch(exe,family);
+    await app.ready('document.querySelector(".photo-tile")');
+    await nav('albums');
+    await openAlbum(renamedAlbum);
+    await expectAlbum(renamedAlbum,['another-person.jpg','first-portrait.jpg']);
+    const [reopened]=await app.api('albums');
+    assert.deepEqual(reopened.personIds,[firstGroup.id]);
+    await pickAlbumPhoto('Add photos','later-portrait.jpg');
+    await expectAlbum(renamedAlbum,allPortraits);
+    pass('Manual additions, the chosen person and an excluded automatic photo survive a restart; the excluded photo can be added back.');
+
+    const manualAlbum='Hand-picked favourites';
+    await nav('timeline');
+    await app.click('.photo-tile[title="another-person.jpg"]');
+    await app.button('Add to album');
+    await app.button('New album');
+    await app.focusText('dialog[aria-label="Add to album"] input',manualAlbum);
+    await app.button('Create and add photo');
+    await app.ready('document.querySelector(".album-notice")?.textContent.includes('+quote(manualAlbum)+')');
+    await app.click('[aria-label="Close preview"]');
+    await closeDialog();
+    await nav('albums');
+    await app.ready('document.querySelectorAll(".album-card").length===2');
+    await screenshot('albums','.album-card img');
+    await openAlbum(manualAlbum);
+    await expectAlbum(manualAlbum,['another-person.jpg']);
+    await app.button('Add photos');
+    await app.click('dialog button[aria-label="Select first-portrait.jpg"]');
+    await app.click('dialog button[aria-label="Select later-portrait.jpg"]');
+    await app.button('Add to album');
+    await closeDialog();
+    await expectAlbum(manualAlbum,allPortraits);
+    const manual=(await app.api('albums')).find(a=>a.name===manualAlbum);
+    assert.deepEqual(manual.personIds,[]);
+    await app.button('All albums');
+    pass('A manual-only album can be created from a photo preview, then receive two more selected photos in one action.');
+
+    await openAlbum(renamedAlbum);
+    await app.button('Edit album');
+    await app.button('Delete album…');
+    await app.button('Delete album');
+    await closeDialog();
+    await app.ready('document.querySelector("main")?.getAttribute("aria-label")==="Albums" && !document.querySelector(".album-detail") && document.querySelectorAll(".album-card").length===1');
+    assert.deepEqual(await app.api('albums'),[manual]);
+    await nav('timeline');
+    await app.ready('document.querySelectorAll(".photo-tile").length===3');
+    for(const [folder,file,fixtureName] of [[first,'first-portrait.jpg','indoors.jpg'],[second,'later-portrait.jpg','outdoors.jpg'],[second,'another-person.jpg','beach.jpg']]){
+      assert.deepEqual(await fs.readFile(path.join(folder,file)),await fs.readFile(path.join(portraits,fixtureName)));
+    }
+    assert.deepEqual(app.failures,[]);
+    pass('Deleting the disposable people album leaves the other album, all three timeline photos and their original file contents intact.');
     log.passed=true;
   } catch (err) {
     log.passed=false;log.error=String(err.stack||err);

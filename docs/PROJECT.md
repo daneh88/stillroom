@@ -4,11 +4,12 @@ Stillroom is a Windows x64 desktop application for organising photos stored on l
 
 ## Product
 
-The interface uses warm paper and forest green, an original stacked-photo mark, Instrument Serif headings and DM Sans controls. The catalogue has five views.
+The interface uses warm paper and forest green, an original stacked-photo mark, Instrument Serif headings and DM Sans controls. The catalogue has six views.
 
 | View | Purpose |
 | --- | --- |
 | Timeline | Browse by capture date, search the library, inspect a preview and reveal its original in Explorer. |
+| Albums | Mix hand-picked photos with rules that include current and future photos of selected people. |
 | People | Review face groups, name new people, assign matches to existing people, merge groups and separate incorrect matches. |
 | Tags | Browse locally recognised visual subjects and filter photos by tag. Contextual suggestions are labelled in the interface. |
 | Folders | Browse the real directories containing the indexed or managed originals. |
@@ -32,4 +33,6 @@ The 1.0 Windows installer passed the original desktop scenarios, including impor
 
 On 27 November 2026 the 1.1 production frontend passed type checks and built with zero Svelte warnings. A Chrome client connected to the real isolated worker exercised suggested and typed identity assignment, tag filtering and search, filesystem notifications, frozen bulk previews and changes arriving during an in-flight request. A 14-file clean-up recycled 13 verified copies and skipped a file whose contents changed after preview. The measured idle window made zero catalogue calls over five seconds. The 1.1 release record tracks packaged Windows checks and their limits. [1.1 release verification](VERIFICATION-1.1.md)
 
-Google Photos features considered for future releases are tracked separately from the implemented 1.1 feature set. [Feature comparison](GOOGLE-PHOTOS.md)
+Version 1.2 adds albums. SQLite stores each album’s chosen people, manually added photos and explicit removals. Membership follows current face assignments, including after a person is merged. The album grid listens for photo, people and album changes. [1.2 release verification](VERIFICATION-1.2.md)
+
+The comparison records features implemented in Stillroom and ideas for future releases. [Feature comparison](GOOGLE-PHOTOS.md)

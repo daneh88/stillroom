@@ -14,6 +14,8 @@ MUTATIONS = {
     "recycle": ("photos","folders","people","tags","duplicates"),
     "bulk_exact_recycle": ("photos","folders","people","tags","duplicates"),
     "name_person": ("people",), "merge_people": ("people",), "split_face": ("people",),
+    "create_album": ("albums",), "update_album": ("albums",), "delete_album": ("albums",),
+    "album_add": ("albums",), "album_remove": ("albums",),
 }
 
 

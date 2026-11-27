@@ -173,7 +173,7 @@ class FaceEngine:
                           (peer[0],)).fetchall()
         if any(not (self.crop_dir / f"{row[0]}.jpg").is_file() for row in rows):
             return False
-        used_people = set()
+        used_people = face_matching.people_excluded_from_photo(db,content_hash)
         for row in rows:
             owner, denied = face_matching.copy_assignment(db,content_hash,row,used_people)
             person_id = owner or _new_person(db)
@@ -224,10 +224,11 @@ class FaceEngine:
                     retained[index] = previous.pop(i)
         for old_face in previous:
             db.execute("DELETE FROM faces WHERE id = ?", (old_face[0],))
+        used_people = {row[1] for row in retained.values()} | {r[0] for r in manual}
         if len(retained)<len(detections):
             named = self.named_profiles(db)
             unnamed = face_matching.unnamed_representatives(db,photo_id)
-        used_people = {row[1] for row in retained.values()} | {r[0] for r in manual}
+            used_people.update(face_matching.people_excluded_from_photo(db,content_hash))
         for index, (box, vector) in enumerate(detections):
             if index in retained:
                 face_id = retained[index][0]
@@ -309,6 +310,8 @@ def merge_people(db, source_id, target_id, on_merge=None):
         face_matching.mark_group(db,source_id)
     db.execute("INSERT OR IGNORE INTO face_dismissals SELECT ?,face_id FROM face_dismissals WHERE person_id=?",
                (target_id,source_id))
+    db.execute("""INSERT OR IGNORE INTO photo_match_dismissals
+        SELECT content_hash,?,undo_token FROM photo_match_dismissals WHERE person_id=?""",(target_id,source_id))
     db.execute("UPDATE faces SET person_id=? WHERE person_id=?", (target_id, source_id))
     db.execute("DELETE FROM face_dismissals WHERE person_id=? AND face_id IN (SELECT id FROM faces WHERE person_id=?)",
                (target_id,target_id))

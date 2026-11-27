@@ -5,10 +5,11 @@
  import Modal from './Modal.svelte';
 
  type Strength='strong'|'weaker';
- interface Candidate {faceId:number;photoId:number;sourcePersonId:number;name:string;captured:string;strength:Strength}
+ interface Candidate {faceId:number;photoId:number;photoHash:string;sourcePersonId:number;name:string;captured:string;strength:Strength}
  interface Suggestions {items:Candidate[];total:number;exampleCount:number;strongTotal:number;weakerTotal:number}
  interface Batch {id:number;token:string;count:number;conflicts:number}
- type Decision='confirm'|'dismiss'|'ignore'|'unignore';
+ type Decision='confirm'|'dismiss'|'dismiss_photo'|'undo_dismiss_photo'|'ignore'|'unignore';
+ type UndoAction={candidate:Candidate;decision:'unignore'|'undo_dismiss_photo';token?:string};
 
  export let person:Person;
  export let revision:number;
@@ -23,7 +24,7 @@
  let reading=false, queued=false, alive=true, generation=0;
  let saving:number|undefined, savingDecision:Decision|undefined;
  let readError='', decisionError='', notice='';
- let lastIgnored:Candidate|undefined;
+ let lastUndo:UndoAction|undefined,countsPending=false;
  let batch:Batch|undefined, preparing=false, accepting=false;
  const seen=new Set<number>();
  $: busy=saving!==undefined||preparing||accepting;
@@ -51,7 +52,7 @@
            retainFaceIds:loadedStrength===strength?result?.items.map(item=>item.faceId):[] }:{};
          const next=await call<Suggestions>('face_suggestions',{id:person.id,limit,strength,...order});
          if(alive&&started===generation){
-           result=next;loadedStrength=strength;readError='';
+           result=next;loadedStrength=strength;countsPending=false;readError='';
            if(strength==='strong')await markShown(next,started);
          }
        }catch(reason){
@@ -69,20 +70,32 @@
  }
  function nextUnseen(){generation++;result=undefined;limit=batchSize;window.scrollTo(0,0);void refresh()}
 
- async function review(candidate:Candidate, decision:Decision){
+ async function review(candidate:Candidate, decision:Decision,undoToken?:string){
    if(saving!==undefined||preparing||batch||accepting)return;
    saving=candidate.faceId;savingDecision=decision;generation++;decisionError='';
    try{
-     await call('review_face_suggestion',{id:person.id,faceId:candidate.faceId,
-       sourcePersonId:candidate.sourcePersonId,decision});
+     const photoDecision=decision==='dismiss_photo'||decision==='undo_dismiss_photo';
+     const receipt=await call<{ok:true;undoToken?:string}>('review_face_suggestion',{id:person.id,faceId:candidate.faceId,
+       sourcePersonId:candidate.sourcePersonId,decision,photoHash:photoDecision?candidate.photoHash:undefined,undoToken});
      if(!alive)return;
-     if(result&&decision!=='unignore'){
-       const count=candidate.strength==='strong'?'strongTotal':'weakerTotal';
-       result={...result,items:result.items.filter(item=>item.faceId!==candidate.faceId),
-         total:Math.max(0,result.total-1),[count]:Math.max(0,result[count]-1)};
+     // The same photo can have candidates on other pages or in the other tier.
+     // Keep the remaining cards usable while the worker recalculates both totals.
+     countsPending=true;
+     if(result&&decision!=='unignore'&&decision!=='undo_dismiss_photo'){
+       const items=result.items.filter(item=>decision==='dismiss_photo'
+         ? item.photoHash!==candidate.photoHash : item.faceId!==candidate.faceId);
+       result={...result,items};
      }
-     lastIgnored=decision==='ignore'?candidate:undefined;
-     if(decision==='ignore')notice='This face is now ignored in suggestions for everyone.';
+     lastUndo=undefined;
+     if(decision==='ignore'){
+       lastUndo={candidate,decision:'unignore'};
+       notice='This face is now ignored in suggestions for everyone.';
+     }
+     else if(decision==='dismiss_photo'){
+       if(receipt.undoToken)lastUndo={candidate,decision:'undo_dismiss_photo',token:receipt.undoToken};
+       notice='This photo is dismissed for '+person.name+'.';
+     }
+     else if(decision==='undo_dismiss_photo')notice='This photo can be suggested for '+person.name+' again.';
      else if(decision==='unignore')notice='This face can appear in suggestions again.';
      else notice=(decision==='confirm'?'Confirmed the face in ':'Dismissed the face in ')+candidate.name+'.';
    }catch(reason){
@@ -109,7 +122,7 @@
    try{
      const receipt=await call<{accepted:number;skipped:number}>('accept_match_batch',{id:person.id,token:preview.token});
      if(!alive)return;
-     lastIgnored=undefined;
+     lastUndo=undefined;
      notice='Accepted '+matchLabel(receipt.accepted)+' for '+person.name+'.';
      if(receipt.skipped)notice+=' '+countLabel(receipt.skipped,'suggestion')+(receipt.skipped===1?' was':' were')+' skipped because the library changed.';
      if(preview.conflicts)notice+=' Review the remaining faces individually.';
@@ -126,13 +139,13 @@
   <div class="match-person"><img src={media('face',person.faceId)} alt=""/><div><strong>{person.name}</strong>{#if result}<small>{countLabel(result.exampleCount,'reference face')}</small>{/if}</div></div>
  </header>
  <div class="tabs strength-tabs" role="group" aria-label="Match strength">
-   <button data-strength-filter="strong" class:active={strength==='strong'} aria-pressed={strength==='strong'} disabled={busy} on:click={()=>selectStrength('strong')}>Strong matches {#if result}<span>{num(result.strongTotal)}</span>{/if}</button>
-   <button data-strength-filter="weaker" class:active={strength==='weaker'} aria-pressed={strength==='weaker'} disabled={busy} on:click={()=>selectStrength('weaker')}>Weaker matches {#if result}<span>{num(result.weakerTotal)}</span>{/if}</button>
+   <button data-strength-filter="strong" class:active={strength==='strong'} aria-pressed={strength==='strong'} disabled={busy} on:click={()=>selectStrength('strong')}>Strong matches {#if result&&!countsPending}<span>{num(result.strongTotal)}</span>{/if}</button>
+   <button data-strength-filter="weaker" class:active={strength==='weaker'} aria-pressed={strength==='weaker'} disabled={busy} on:click={()=>selectStrength('weaker')}>Weaker matches {#if result&&!countsPending}<span>{num(result.weakerTotal)}</span>{/if}</button>
  </div>
  {#if readError}<div class="match-error" role="alert"><span>{readError}</span><button class="soft-btn" disabled={reading} on:click={refresh}>Try again</button></div>{/if}
  {#if decisionError}<p class="form-error" role="alert">{decisionError}</p>{/if}
- <div class="match-status" role="status">{notice}{#if lastIgnored}<button class="text-btn" data-undo-ignore disabled={busy} on:click={()=>lastIgnored&&review(lastIgnored,'unignore')}>Undo</button>{/if}</div>
- {#if !result||loadedStrength!==strength}
+ <div class="match-status" role="status">{notice}{#if lastUndo}<button class="text-btn" data-undo-ignore={lastUndo.decision==='unignore'?'':undefined} data-undo-dismiss-photo={lastUndo.decision==='undo_dismiss_photo'?'':undefined} disabled={busy} on:click={()=>lastUndo&&review(lastUndo.candidate,lastUndo.decision,lastUndo.token)}>Undo</button>{/if}</div>
+ {#if !result||loadedStrength!==strength||(countsPending&&!result.items.length)}
   {#if !readError}<p class="loading" role="status">Finding possible matches…</p>{/if}
  {:else if result.total===0}
   <div class="empty-small match-empty"><Icon name="search" size={25}/>
@@ -141,8 +154,8 @@
    {:else}<h2>No weaker matches right now</h2>{/if}
   </div>
  {:else}
-  <div class="group-heading match-tools"><h2>{countLabel(result.total,'suggestion')}</h2>
-   {#if strength==='strong'}<button class="primary-btn" data-accept-all disabled={busy} on:click={prepareBatch}><Icon name="check" size={15}/>{preparing?'Checking matches…':'Accept all strong matches'}</button>{/if}
+  <div class="group-heading match-tools"><h2>{countsPending?'Suggestions':countLabel(result.total,'suggestion')}</h2>
+   {#if strength==='strong'}<button class="primary-btn" data-accept-all disabled={busy||countsPending} on:click={prepareBatch}><Icon name="check" size={15}/>{preparing?'Checking matches…':'Accept all strong matches'}</button>{/if}
   </div>
   <div class="match-grid">
    {#each result.items as candidate (candidate.faceId)}
@@ -155,14 +168,15 @@
       <strong title={candidate.name}>{candidate.name}</strong><small>{dayLabel(candidate.captured)}</small>
       <div class="match-actions">
        <button class="primary-btn" disabled={busy} on:click={()=>review(candidate,'confirm')}><Icon name="check" size={14}/>{saving===candidate.faceId&&savingDecision==='confirm'?'Saving…':'Confirm'}</button>
-       <button class="soft-btn" title={'Dismiss this suggestion for '+person.name} disabled={busy} on:click={()=>review(candidate,'dismiss')}>{saving===candidate.faceId&&savingDecision==='dismiss'?'Saving…':'Dismiss'}</button>
+       <button class="soft-btn" data-dismiss-face title={'Dismiss only this face for '+person.name} disabled={busy} on:click={()=>review(candidate,'dismiss')}>{saving===candidate.faceId&&savingDecision==='dismiss'?'Saving…':'Dismiss face'}</button>
       </div>
-      <button class="text-btn ignore-face" data-ignore-face title="Hide this face from suggestions for everyone" disabled={busy} on:click={()=>review(candidate,'ignore')}>{saving===candidate.faceId&&savingDecision==='ignore'?'Ignoring…':'Ignore this face'}</button>
+      <div class="secondary-actions"><button class="text-btn" data-dismiss-photo title={'Skip every face in this photo and its exact copies for '+person.name} disabled={busy} on:click={()=>review(candidate,'dismiss_photo')}>{saving===candidate.faceId&&savingDecision==='dismiss_photo'?'Dismissing…':'Dismiss photo'}</button>
+       <button class="text-btn" data-ignore-face title="Hide this face from suggestions for everyone" disabled={busy} on:click={()=>review(candidate,'ignore')}>{saving===candidate.faceId&&savingDecision==='ignore'?'Ignoring…':'Ignore this face'}</button></div>
      </div>
     </article>
    {/each}
   </div>
-  {#if result.total>result.items.length}
+  {#if !countsPending&&result.total>result.items.length}
    <div class="more"><small>Showing {result.items.length} of {result.total} suggestions.</small>
     {#if limit<maximum}<button class="soft-btn" disabled={reading||busy} on:click={()=>limit=Math.min(maximum,limit+batchSize)}>Show more suggestions</button>
     {:else if strength==='strong'&&newFirst&&unseenCount>0}<button class="soft-btn" disabled={reading||busy} on:click={nextUnseen}>Show next unseen suggestions</button>
@@ -205,7 +219,8 @@
  .match-card-body>small{display:block;margin-top:3px}
  .match-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
  .match-actions button{min-height:32px;padding:5px 10px}
- .ignore-face{min-height:32px;padding:4px 0;margin-top:3px;color:var(--muted)}
+ .secondary-actions{display:flex;flex-wrap:wrap;gap:0 12px;margin-top:3px}
+ .secondary-actions button{min-height:32px;padding:4px 0;color:var(--muted)}
  .match-status:empty{margin:0;padding:0}
  .match-status:not(:empty){margin:0 0 16px;color:var(--green);font-size:13px}
  .match-status button{margin-left:8px;text-decoration:underline}

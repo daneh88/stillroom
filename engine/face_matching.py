@@ -1,4 +1,5 @@
 """Saved reference faces, import matching and local suggestions for a named person."""
+from secrets import token_urlsafe
 from typing import NamedTuple
 
 import numpy as np
@@ -24,6 +25,9 @@ def init_schema(db):
         face_id INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
         PRIMARY KEY(person_id,face_id)) WITHOUT ROWID""")
     db.execute("CREATE INDEX IF NOT EXISTS dismissals_face ON face_dismissals(face_id)")
+    db.execute("""CREATE TABLE IF NOT EXISTS photo_match_dismissals(
+        content_hash TEXT NOT NULL, person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+        undo_token TEXT NOT NULL, PRIMARY KEY(content_hash,person_id)) WITHOUT ROWID""")
     db.execute("""CREATE TABLE IF NOT EXISTS face_profile_state(
         id INTEGER PRIMARY KEY CHECK(id=1), revision BLOB NOT NULL)""")
     # The revision is transactional, including if an update subsequently rolls
@@ -48,6 +52,11 @@ def init_schema(db):
 
 def mark_group(db, person_id):
     db.execute("INSERT OR IGNORE INTO face_examples SELECT id,'group' FROM unignored_faces WHERE person_id=? AND length(embedding)>0", (person_id,))
+
+
+def people_excluded_from_photo(db, digest):
+    return {r[0] for r in db.execute(
+        "SELECT person_id FROM photo_match_dismissals WHERE content_hash=?", (digest,))}
 
 
 def copy_assignment(db, digest, face, used_people):
@@ -167,7 +176,9 @@ def review_candidates(db, profiles, *, target=None, face_ids=None):
         JOIN people p ON p.id=f.person_id WHERE p.name<>''""")}
     dismissed = {tuple(row) for row in db.execute("""SELECT d.person_id,f.embedding FROM face_dismissals d
         JOIN faces f ON f.id=d.face_id""")}
-    sql = """SELECT f.id,f.photo_id,f.person_id,ph.name,ph.captured,f.embedding
+    dismissed_photos = {tuple(row) for row in db.execute(
+        "SELECT content_hash,person_id FROM photo_match_dismissals")}
+    sql = """SELECT f.id,f.photo_id,f.person_id,ph.name,ph.captured,f.embedding,ph.hash
         FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id JOIN people p ON p.id=f.person_id
         WHERE p.name='' AND ph.available=1 AND length(f.embedding)>0
         AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)"""
@@ -194,7 +205,8 @@ def review_candidates(db, profiles, *, target=None, face_ids=None):
         for i,j in zip(row_indices,person_indices):
             person = profiles.ids[j]
             row = rows[i]
-            if (row[1],person) not in occupied and (person,row[5]) not in dismissed:
+            if ((row[1],person) not in occupied and (person,row[5]) not in dismissed
+                    and (row[6],person) not in dismissed_photos):
                 yield ReviewMatch(person,bool(clear[i] and winners[i]==j),float(scores[i,j]),row)
 
 
@@ -233,9 +245,9 @@ def find_suggestions(db, person_id, limit=16, *, strength="strong", new_first=Fa
         page.sort(key=lambda m:retained.get(m.row[0],len(retained)+(m.row[0] in seen)))
     items = []
     for match in page[:min(limit,MAX_SUGGESTIONS)]:
-        face,photo,source,name,captured,_ = match.row
+        face,photo,source,name,captured,_,digest = match.row
         items.append(dict(faceId=face,photoId=photo,sourcePersonId=source,name=name,captured=captured,
-                          strength=strength))
+                          strength=strength,photoHash=digest))
     return {"items":items,"total":len(page),"exampleCount":count,"strongTotal":strong_total,
             "weakerTotal":weaker_total}
 
@@ -255,12 +267,41 @@ def confirm_faces(db, person_id, assignments):
     db.execute("UPDATE accepted_faces SET state='active' WHERE batch_id=?",(batch,))
 
 
-def review_suggestion(db, person_id, face_id, source_person_id, decision):
-    if decision not in ("confirm","dismiss","ignore","unignore"):
+def _review_photo(db, person_id, face_id, source_person_id, decision, digest, undo_token):
+    if not isinstance(digest,str) or not digest:
+        raise ValueError("Review the current photo before saving this decision.")
+    key = (digest,person_id)
+    existing = db.execute("SELECT undo_token FROM photo_match_dismissals WHERE content_hash=? AND person_id=?",key).fetchone()
+    if decision=="undo_dismiss_photo":
+        if not isinstance(undo_token,str) or not undo_token or (existing and existing[0]!=undo_token):
+            raise ValueError("This photo decision has changed.")
+        # Address the original content even if the file has since moved, changed or
+        # disappeared. A newer decision for the same content has its own token.
+        db.execute("DELETE FROM photo_match_dismissals WHERE content_hash=? AND person_id=? AND undo_token=?",
+                   (*key,undo_token))
+        return {"ok":True}
+
+    current = db.execute("""SELECT 1 FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id
+        JOIN people p ON p.id=f.person_id WHERE f.id=? AND p.id=? AND p.name=''
+        AND ph.available=1 AND ph.hash=? AND NOT EXISTS(SELECT 1 FROM face_scans s
+            WHERE s.photo_id=ph.id AND s.content_hash<>ph.hash)""",(face_id,source_person_id,digest)).fetchone()
+    if not current or (not existing and not _rank(db,person_id,face_id)[0]):
+        raise ValueError("This suggestion has changed. Review the current suggestions.")
+    if existing:
+        return {"ok":True,"undoToken":existing[0]}
+    token = token_urlsafe(24)
+    db.execute("INSERT INTO photo_match_dismissals VALUES(?,?,?)", (*key,token))
+    return {"ok":True,"undoToken":token}
+
+
+def review_suggestion(db, person_id, face_id, source_person_id, decision, *, photo_hash=None,undo_token=None):
+    if decision not in ("confirm","dismiss","ignore","unignore","dismiss_photo","undo_dismiss_photo"):
         raise ValueError("Choose a valid face review action.")
     if any(type(value) is not int or not 0 < value <= 2**63-1 for value in (person_id,face_id,source_person_id)):
         raise ValueError("Choose an existing face suggestion.")
     _require_named(db,person_id)
+    if decision in ("dismiss_photo","undo_dismiss_photo"):
+        return _review_photo(db,person_id,face_id,source_person_id,decision,photo_hash,undo_token)
     row = db.execute("""SELECT f.person_id,e.origin,p.name FROM faces f JOIN people p ON p.id=f.person_id
         LEFT JOIN face_examples e ON e.face_id=f.id WHERE f.id=?""",(face_id,)).fetchone()
     if decision=="confirm" and row and row[0]==person_id and row[1]=="confirmed":

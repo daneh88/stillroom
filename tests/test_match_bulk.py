@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
@@ -66,6 +67,102 @@ class MatchBatchTests(unittest.TestCase):
     def accept(self, preview):
         self.db.commit()
         return self.call("accept_match_batch", id=self.target, token=preview["token"])
+
+    def test_photo_dismissal_both_tiers_other_people_bulk_and_undo(self):
+        strong = self.face(self.source, vector(1, .7))
+        photo = self.photo(strong)
+        weak = self.face(self.source, vector(2, .9), photo)
+        already_declined = self.face(self.source, vector(3, .8), photo)
+        copy = self.face(self.source, vector(4, .6))
+        unrelated = self.face(self.source, vector(5, .6))
+        rival = self.group()
+        self.face(rival, vector(6))
+        rival_face = self.face(self.source, vector(6, .99), photo)
+        digest = self.db.execute("SELECT hash FROM photos WHERE id=?", (photo,)).fetchone()[0]
+        self.db.execute("UPDATE photos SET hash=? WHERE id=?", (digest,self.photo(copy)))
+        self.db.commit()
+        self.call("name_person",id=rival,name="Morgan")
+        strong_page = lambda: self.call("face_suggestions",id=self.target)
+        weak_page = lambda: self.call("face_suggestions",id=self.target,strength="weaker")
+        candidate = next(row for row in strong_page()["items"] if row["faceId"]==strong)
+        self.assertEqual(candidate["photoHash"],digest)
+        review = dict(id=self.target,faceId=strong,sourcePersonId=self.source,photoHash=digest)
+        self.call("review_face_suggestion",id=self.target,faceId=already_declined,
+                  sourcePersonId=self.source,decision="dismiss")
+        before = self.preview()
+        self.assertEqual((before["count"],before["conflicts"]),(2,1))
+        saved = self.call("review_face_suggestion",decision="dismiss_photo",**review)
+        self.assertEqual(self.call("review_face_suggestion",decision="dismiss_photo",**review),saved)
+        self.assertEqual([row["faceId"] for row in strong_page()["items"]],[unrelated])
+        self.assertEqual(weak_page()["total"],0)
+        self.assertEqual([row["faceId"] for row in self.call("face_suggestions",id=rival)["items"]],[rival_face])
+        self.assertEqual(self.call("match_suggestion_summary")["totalPending"],2)
+        self.assertEqual(self.accept(before),{"accepted":1,"skipped":1})
+        self.assertEqual(self.owner(copy),self.source)
+        self.library.close()
+        self.library = Catalogue(self.data, ROOT / "engine" / "models")
+        self.assertEqual(strong_page()["total"],0)
+        undo = dict(decision="undo_dismiss_photo",undoToken=saved["undoToken"],**review)
+        self.call("review_face_suggestion",**undo)
+        self.call("review_face_suggestion",**undo)
+        self.assertEqual({r["faceId"] for r in strong_page()["items"]} |
+                         {r["faceId"] for r in weak_page()["items"]}, {strong,weak,copy})
+        self.call("review_face_suggestion",decision="dismiss_photo",**review)
+        with self.assertRaisesRegex(ValueError,"changed"):
+            self.call("review_face_suggestion",**undo)
+        self.assertEqual(strong_page()["total"],0)
+
+    def test_photo_dismissal_stale_content_merge_and_reimport(self):
+        from faces import FaceEngine
+        declined = self.face(self.source, vector(1,.7))
+        photo = self.photo(declined)
+        self.db.commit()
+        [candidate] = self.call("face_suggestions",id=self.target)["items"]
+        digest = candidate["photoHash"]
+        request = dict(id=self.target,faceId=declined,sourcePersonId=self.source,
+                       photoHash=digest,decision="dismiss_photo")
+        self.db.execute("UPDATE photos SET hash='replacement' WHERE id=?", (photo,))
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError,"changed"):
+            self.call("review_face_suggestion",**request)
+        self.db.execute("UPDATE photos SET hash=? WHERE id=?", (digest,photo))
+        self.db.commit()
+        self.call("review_face_suggestion",**request)
+        merged = self.group()
+        self.face(merged,vector(0))
+        self.db.commit()
+        self.call("name_person",id=merged,name="Surviving name")
+        self.call("merge_people",sourceId=self.target,targetId=merged)
+        self.db.execute("DELETE FROM photos WHERE id=?", (photo,))
+        another = self.face(self.source,vector(1,.7))
+        self.db.execute("UPDATE photos SET hash=? WHERE id=?", (digest,self.photo(another)))
+        self.db.commit()
+        self.assertEqual(self.call("face_suggestions",id=merged)["total"],0)
+        # Manual assignment to a different exact copy is still allowed. Neither
+        # a new detection nor exact-copy cache reuse may assign it automatically.
+        self.call("correct_photo_face",id=self.photo(another),faceId=another,
+                  sourceId=self.source,targetId=merged)
+        self.assertEqual(self.owner(another),merged)
+        engine = FaceEngine(ROOT/"engine/models",self.data)
+        sample = np.frombuffer(vector(0),dtype="<f4")
+        image = Image.new("RGB",(80,80))
+        engine._detect = lambda _: [((0,0,1,1),sample)]
+        remaining = self.group()
+        test_face = self.face(remaining,vector(2))
+        new_photo = self.photo(test_face)
+        self.db.execute("DELETE FROM faces WHERE id=?", (test_face,))
+        self.db.execute("UPDATE photos SET hash=? WHERE id=?", (digest,new_photo))
+        engine.process(self.db,new_photo,image,digest)
+        self.assertNotEqual(self.db.execute("SELECT person_id FROM faces WHERE photo_id=?",(new_photo,)).fetchone()[0],merged)
+        # Force an explicitly assigned positive exact-copy peer with priority.
+        self.db.execute("INSERT INTO face_scans VALUES(?,?)",(self.photo(another),digest))
+        Image.new("RGB",(20,20)).save(engine.crop_dir/f"{another}.jpg")
+        next_face = self.face(remaining,vector(2))
+        next_copy = self.photo(next_face)
+        self.db.execute("DELETE FROM faces WHERE id=?",(next_face,))
+        self.db.execute("UPDATE photos SET hash=? WHERE id=?", (digest,next_copy))
+        self.assertTrue(engine.copy_cached(self.db,next_copy,digest))
+        self.assertNotEqual(self.db.execute("SELECT person_id FROM faces WHERE photo_id=?",(next_copy,)).fetchone()[0],merged)
 
     def test_accepts_beyond_display_limit_updates_album_and_future_imports(self):
         candidates = [self.face(self.source, vector(2, .80)) for _ in range(157)]

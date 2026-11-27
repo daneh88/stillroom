@@ -27,7 +27,7 @@ class MatchNoticeTests(unittest.TestCase):
         self.path = Path(tmp.name)/"library.db"
         self.db = self.connect()
         self.addCleanup(lambda:self.db.close())
-        self.db.execute("CREATE TABLE photos(id INTEGER PRIMARY KEY,available INTEGER DEFAULT 1,"
+        self.db.execute("CREATE TABLE photos(id INTEGER PRIMARY KEY,available INTEGER DEFAULT 1,hash TEXT DEFAULT 'test',"
                         "name TEXT DEFAULT 'face.jpg',captured TEXT DEFAULT '2025-01-01')")
         faces.init_schema(self.db)
         self.alex = self.named("Alex",0)

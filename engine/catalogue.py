@@ -505,7 +505,8 @@ class Catalogue:
         if method == "review_face_suggestion":
             with self.files_lock:
                 db.execute("BEGIN IMMEDIATE")
-                return faces.review_suggestion(db,p["id"],p["faceId"],p["sourcePersonId"],p["decision"])
+                return faces.review_suggestion(db,p["id"],p["faceId"],p["sourcePersonId"],p["decision"],
+                                               photo_hash=p.get("photoHash"),undo_token=p.get("undoToken"))
         if method in ("name_person","merge_people","split_face"):
             with self.files_lock:
                 if method == "name_person": result = faces.name_person(db,int(p["id"]),p["name"],on_merge=transfer_person_rules)

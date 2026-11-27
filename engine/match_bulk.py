@@ -18,7 +18,7 @@ def _eligible_faces(db, person_id):
     for match in ranked:
         if not match.strong:
             continue
-        face, photo, source, _, _, embedding = match.row
+        face, photo, source, _, _, embedding, _ = match.row
         if per_photo[photo] == 1:
             signature = blake2s(embedding, digest_size=16).digest()
             unique.add((face, photo, source, signature))

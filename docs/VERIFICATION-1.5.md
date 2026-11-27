@@ -1,5 +1,11 @@
 # Stillroom 1.5 for Windows
 
+## Dismissing a photo in 1.5.3
+
+The suggestion review offers **Dismiss face** for one detection and **Dismiss photo** for a picture in which the named person does not appear. The latter records the person and the file’s content hash. It covers every face in the photo, exact copies already in the library and identical files imported later. Other people’s reviews remain available. An immediate **Undo** reverses the photo decision and preserves earlier face decisions. Cropped or re-encoded versions can be reviewed separately.
+
+The Windows release build passed 45 desktop check groups using disposable libraries. The suggestion review test dismissed a group photo, imported a renamed copy, then restarted the app. Both files stayed out of both match tiers for the selected person and remained available to review for another person. The engine passed 55 tests and 18 subtests. Svelte reported zero errors and warnings.
+
 ## Suggestion review in 1.5.2
 
 The Windows desktop suite reviews a photo with two detected faces. One face is a possible match for two named people. Clicking **Ignore this face** removes it from both reviews. **Undo** makes it available again. A second ignore persists after restarting. The other face in the photo and another photo from the same unnamed group remain available, and the original file retains its exact bytes.

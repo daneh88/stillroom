@@ -648,7 +648,13 @@ async function main() {
     await app.click('[data-undo-ignore]');
     await app.ready('document.querySelector('+quote(reviewCard('faded-print.jpg'))+')');
     assert.equal((await app.api('match_suggestion_summary')).totalPending,1);
-    await app.click(reviewCard('faded-print.jpg')+' button','Dismiss');
+    await app.click(reviewCard('faded-print.jpg')+' [data-dismiss-photo]');
+    await app.ready('document.querySelector("[data-undo-dismiss-photo]") && !document.querySelector("[data-face-id]")');
+    assert.equal((await app.api('match_suggestion_summary')).totalPending,0);
+    assert.equal((await app.api('preview_match_batch',{id:(await named('Jo')).id})).count,0);
+    await app.click('[data-undo-dismiss-photo]');
+    await app.ready('document.querySelector('+quote(reviewCard('faded-print.jpg')+'[data-strength="strong"]')+')');
+    await app.click(reviewCard('faded-print.jpg')+' [data-dismiss-face]');
     await app.ready('document.querySelector("[data-face-suggestions]")?.innerText.includes("No suggestions right now")');
     assert.deepEqual(app.failures,[]);
     await app.close();app=null;
@@ -819,30 +825,36 @@ async function main() {
 
     const ambiguousProfile=path.join(scratch,'Ambiguous faces');
     execFileSync(interpreter||'python',[path.join(__dirname,'smoke-fixtures.py'),'--ambiguous-faces',ambiguousProfile],{windowsHide:true});
-    app=await launch(exe,ambiguousProfile);
-    await importPortraits(path.join(ambiguousProfile,'References'),2);
-    await nameSingleFace('first-reference.jpg','Frankie');
-    await nameSingleFace('second-reference.jpg','Ellis');
-    await importPortraits(path.join(ambiguousProfile,'Pair'),3);
-    await importPortraits(path.join(ambiguousProfile,'Later'),4);
-    const photographs=(await app.api('photos')).items;
-    const pairId=photographs.find(p=>p.name==='two-faces.jpg').id;
-    const companionId=photographs.find(p=>p.name==='another-frame.jpg').id;
-    const pairFaces=await app.api('photo_people',{id:pairId});
-    assert.equal(pairFaces.length,2);
-    const companion=(await app.api('photo_people',{id:companionId}))[0];
-    const ignored=pairFaces.find(f=>f.personId===companion.personId);
-    assert.ok(ignored,'One detected face belongs to the same unnamed group as the separate portrait');
-    const sibling=pairFaces.find(f=>f.faceId!==ignored.faceId);
+    const openAmbiguousFixture=async profile=>{
+      app=await launch(exe,profile);
+      await importPortraits(path.join(ambiguousProfile,'References'),2);
+      await nameSingleFace('first-reference.jpg','Frankie');
+      await nameSingleFace('second-reference.jpg','Ellis');
+      await importPortraits(path.join(ambiguousProfile,'Pair'),3);
+      await importPortraits(path.join(ambiguousProfile,'Later'),4);
+      const photographs=(await app.api('photos')).items;
+      const pairId=photographs.find(p=>p.name==='two-faces.jpg').id;
+      const companionId=photographs.find(p=>p.name==='another-frame.jpg').id;
+      const pairFaces=await app.api('photo_people',{id:pairId});
+      assert.equal(pairFaces.length,2);
+      const companion=(await app.api('photo_people',{id:companionId}))[0];
+      const ignored=pairFaces.find(f=>f.personId===companion.personId);
+      assert.ok(ignored,'One detected face belongs to the same unnamed group as the separate portrait');
+      return {companion,ignored,sibling:pairFaces.find(f=>f.faceId!==ignored.faceId)};
+    };
+    const {companion,ignored,sibling}=await openAmbiguousFixture(ambiguousProfile);
     const faceCard=id=>'article[data-face-id="'+id+'"]';
     const expectedIds=ids=>ids.sort((left,right)=>left-right);
+    const expectWeakerCards=async ids=>{
+      await expectTier('weaker',ids.length);
+      const shown=await app.evaluate('Array.from(document.querySelectorAll(".match-card"),e=>Number(e.dataset.faceId))');
+      assert.deepEqual(expectedIds(shown),expectedIds([...ids]));
+    };
     const checkWeakerCards=async(person,ids)=>{
       await showSuggestions(person);
       await app.ready('document.querySelector("[data-face-suggestions]")?.innerText.includes("No strong matches right now")');
       await chooseStrength('weaker');
-      await expectTier('weaker',ids.length);
-      const shown=await app.evaluate('Array.from(document.querySelectorAll(".match-card"),e=>Number(e.dataset.faceId))');
-      assert.deepEqual(expectedIds(shown),expectedIds(ids));
+      await expectWeakerCards(ids);
     };
     const twoFaceFile=path.join(ambiguousProfile,'Pair','two-faces.jpg');
     const twoFaceBytes=await fs.readFile(twoFaceFile);
@@ -865,6 +877,46 @@ async function main() {
     assert.equal((await app.api('status')).total,4);
     assert.deepEqual(await fs.readFile(twoFaceFile),twoFaceBytes);
     pass('One click ignores a detection for both possible people. Undo restores it, and ignoring it again survives restart. The other face in the photo, a second member of its group and all original photos remain.');
+    assert.deepEqual(app.failures,[]);
+    await app.close();app=null;
+
+    const dismissProfile=path.join(scratch,'Dismissed photos');
+    const dismissFixture=await openAmbiguousFixture(dismissProfile);
+    const firstFace=dismissFixture.ignored.faceId,secondFace=dismissFixture.sibling.faceId,otherPhotoFace=dismissFixture.companion.faceId;
+    const originalSuggestions=[firstFace,secondFace,otherPhotoFace];
+    await checkWeakerCards('Frankie',originalSuggestions);
+    await app.click(faceCard(firstFace)+' [data-dismiss-photo]');
+    await expectWeakerCards([otherPhotoFace]);
+    await app.click('[data-undo-dismiss-photo]');
+    await expectWeakerCards(originalSuggestions);
+
+    await app.click(faceCard(firstFace)+' [data-dismiss-face]');
+    await expectWeakerCards([secondFace,otherPhotoFace]);
+    await app.click(faceCard(secondFace)+' [data-dismiss-photo]');
+    await expectWeakerCards([otherPhotoFace]);
+    await app.click('[data-undo-dismiss-photo]');
+    await expectWeakerCards([secondFace,otherPhotoFace]);
+    await app.click(faceCard(secondFace)+' [data-dismiss-photo]');
+    await expectWeakerCards([otherPhotoFace]);
+    await checkWeakerCards('Ellis',originalSuggestions);
+    pass('Dismissing the photo clears both face cards for one person. Undo restores the eligible cards and respects an earlier individual face dismissal.');
+
+    const copyFolder=path.join(dismissProfile,'Second copy');
+    await fs.mkdir(copyFolder,{recursive:true});
+    await fs.copyFile(twoFaceFile,path.join(copyFolder,'renamed-group-photo.jpg'));
+    await nav('timeline');
+    await importPortraits(copyFolder,5);
+    const copiedPhoto=(await app.api('photos')).items.find(p=>p.name==='renamed-group-photo.jpg');
+    const copiedFaces=await app.api('photo_people',{id:copiedPhoto.id});
+    assert.equal(copiedFaces.length,2);
+    await app.close();app=null;
+    app=await launch(exe,dismissProfile);
+    await app.ready('document.querySelector(".photo-tile")');
+    await checkWeakerCards('Frankie',[otherPhotoFace]);
+    await checkWeakerCards('Ellis',[...originalSuggestions,...copiedFaces.map(f=>f.faceId)]);
+    assert.equal((await app.api('status')).total,5);
+    assert.deepEqual(await fs.readFile(twoFaceFile),twoFaceBytes);
+    pass('After a renamed exact copy is imported and the app restarts, the dismissed photo and its copy stay out of both match tiers for Frankie. Ellis can still review both photos.');
     assert.deepEqual(app.failures,[]);
     log.passed=true;
   } catch (err) {

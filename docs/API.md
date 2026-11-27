@@ -19,12 +19,12 @@ The frontend calls the Tauri command `api` with `{method,params}`. The Rust host
 | `bulk_exact_recycle` | `{token,limit?}` | `{done,total,processed,recycled,skipped,bytes,errors:string[]}` |
 | `people` | `{}` | `[{id,name,faceId,count}]`. An empty name indicates an unnamed group. |
 | `person_faces` | `{id}` | `[{id,photoId}]` |
-| `face_suggestions` | `{id,strength?,limit?,newFirst?,retainFaceIds?}` | Ranked candidates for one named person, as `{items:[{faceId,photoId,sourcePersonId,name,captured,strength}],total,strongTotal,weakerTotal,exampleCount}`. The selected strength is `strong` (default) or `weaker`. |
+| `face_suggestions` | `{id,strength?,limit?,newFirst?,retainFaceIds?}` | Ranked candidates for one named person, as `{items:[{faceId,photoId,photoHash,sourcePersonId,name,captured,strength}],total,strongTotal,weakerTotal,exampleCount}`. The selected strength is `strong` (default) or `weaker`. |
 | `match_suggestion_summary` | `{}` | `{totalNew,totalPending,people:[{id,newCount,count}]}` counts current strong matches per named person. |
 | `mark_match_suggestions_seen` | `{id,faceIds}` | `{ok:true,marked}` records which of up to 100 shown faces are still candidates for this person. |
 | `preview_match_batch` | `{id}` | `{token,id,count,conflicts}` freezes the eligible strong matches for one named person across all pages. |
 | `accept_match_batch` | `{id,token}` | `{accepted,skipped}` confirms the still-eligible members of the preview together. |
-| `review_face_suggestion` | `{id,faceId,sourcePersonId,decision}` | `{ok:true}`. Use `confirm` to assign the face, `dismiss` to skip it for this person, `ignore` to skip the detection for everyone, or `unignore` to undo that ignore. The source group enables stale review checks. |
+| `review_face_suggestion` | `{id,faceId,sourcePersonId,decision,photoHash?,undoToken?}` | Use `confirm` to assign the face, `dismiss` to skip it for this person, `ignore` to skip the detection for everyone, or `unignore` to undo that ignore. These return `{ok:true}`. For `dismiss_photo`, pass the displayed file’s `photoHash` to skip its contents for this person. The response also includes an `undoToken`. Pass the hash and token with `undo_dismiss_photo` to undo that decision. |
 | `name_person` | `{id,name}` | `{ok:true,id}` returns the resulting person ID. Entering an existing unambiguous name merges the group into that person. An ambiguous existing name returns an error. |
 | `merge_people` | `{sourceId,targetId}` | `{ok:true}` |
 | `split_face` | `{faceId}` | `{ok:true}` assigns the face to a new unnamed group. |
@@ -42,7 +42,7 @@ Each source in `status.roots` has `id,path,mode,destination,lastError`. Job stat
 
 `id` identifies the named person being reviewed. The maximum result limit is 100. The response gives the total for the selected strength, totals for both strengths across the library and the number of distinct available reference faces. A strong match needs a cosine similarity of at least 0.52 and a lead of at least 0.035 over every other named person. Weaker matches use the existing review floor of 0.38 and allow a competing person to score up to 0.035 higher. Every candidate identifies its current unnamed group. The worker checks eligibility and group membership again when saving a decision.
 
-Confirmation moves a single face and adds an individual reference. Dismissals belong to the named person and the measured face. The successful mutation emits a people change, which also updates search and people-based albums. Clients can reissue the ranked query after either decision.
+Confirmation moves a single face and adds an individual reference. A face dismissal belongs to the named person and the measured face. A photo dismissal belongs to the named person and the file’s content hash. It applies to both review strengths, notification counts, bulk acceptance and automatic assignments when importing an exact copy. Undoing it preserves independent face decisions. Review changes emit a people change so open views can update.
 
 The summary counts strong matches. A close call can appear under multiple people's weaker matches. Seen suggestions remain pending until the owner acts or the underlying match changes. Opening the People overview leaves this state intact. A client entering from a notification can pass `newFirst:true` to prioritise unseen suggestions and supply up to 100 currently displayed face IDs in `retainFaceIds` to keep eligible cards in place during live updates.
 

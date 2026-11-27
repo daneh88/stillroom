@@ -25,7 +25,13 @@ For a phone import, open **Import photos → From phone** and choose a receiving
 
 In **People**, open a named person and choose **Find more photos of this person**. **Strong matches** shows faces with a high similarity score and a clear lead over other named people. Open **Weaker matches** to review lower-scoring faces or close calls individually. You can switch views even when there are no strong matches. Both use your saved face measurements.
 
-Click a crop to see the full photo. **Confirm** assigns that face to the person and makes it an example for future imports. **Dismiss** skips the face for the person being reviewed. **Ignore this face** skips that detection for everyone in one click. The original photo, its other faces and other photos in the group stay available. Use **Undo** immediately after an accidental ignore.
+Click a crop to see the full photo. **Confirm** assigns that face to the person and makes it an example for future imports.
+
+- **Dismiss face** skips that face for the person you’re reviewing. Another face from the same group photo can still appear.
+- **Dismiss photo** skips every face in that picture for this person, including exact copies of the file. Other people can still be suggested in the same picture. A cropped or re-encoded version can appear separately.
+- **Ignore this face** skips that detection for everyone.
+
+The photo stays in your library. Use **Undo** immediately after dismissing a photo or ignoring a face to reverse that action.
 
 The **People** badge counts unseen strong matches. Open **New suggested matches** to see those faces first. Bulk acceptance applies to strong matches across all pages. Check the name and count before confirming. If several faces in one photo could be that person, choose the correct face individually.
 
@@ -69,7 +75,7 @@ Run this command in PowerShell from the project directory.
 .\scripts\build-windows.ps1
 ```
 
-The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.2_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.3_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
 
 ## Project files
 

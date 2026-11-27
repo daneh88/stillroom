@@ -1,6 +1,6 @@
 {
   "$schema":"https://schema.tauri.app/config/2",
-  "productName":"Stillroom","version":"1.5.2","identifier":"studio.stillroom.photos",
+  "productName":"Stillroom","version":"1.5.3","identifier":"studio.stillroom.photos",
   "build":{"frontendDist":"../dist","devUrl":"http://127.0.0.1:1420","beforeDevCommand":"npm run dev","beforeBuildCommand":"npm run build"},
   "app":{
     "windows":[{"label":"main","title":"Stillroom","width":1360,"height":870,"minWidth":800,"minHeight":570,"resizable":true,"center":true}],

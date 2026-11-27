@@ -17,7 +17,7 @@ For a phone import, open **Import photos → From phone** and choose a receiving
 
 - **Timeline** scrolls continuously through the library. Under **Layout**, choose small, medium or large tiles, a continuous grid or day headings, and optional stacks of similar shots. Use the date slider or month list to jump across years. Open a stack to choose its top pick. The star saves a favourite. **Select** lets you archive, unarchive or change the catalogue date for multiple items. The collection menu opens Favourites and Archive.
 - **Search** with **Ctrl K** for filenames, paths, dates, named people or automatic tags. Under **Settings → Text inside photos**, enable local text indexing to search words on screenshots, signs and documents. Windows supplies the OCR language. The first pass runs in the background after import and previously checked content is reused.
-- **People** shows named groups and faces that need review. Choose **Name group**, type part of an existing name and select the matching person. Saving the same name with different capitalisation or surrounding spaces also assigns the group to that person. For older libraries with several people who share a name, select the intended suggestion explicitly. Open a person to edit their name, merge groups, or use **Review face matches** and **Separate** to correct an assignment.
+- **People** shows named groups and faces that need review. Choose **Name group**, type part of an existing name and select the matching person. After you name an unnamed group, Stillroom returns to **Needs a name** with the next group ready. Saving the same name with different capitalisation or surrounding spaces also assigns the group to that person. For older libraries with several people who share a name, select the intended suggestion explicitly. Open a person to edit their name, merge groups, or use **Review face matches** and **Separate** to correct an assignment.
 - **Tags** lists locally recognised subjects. Select a tag to see matching photos, or choose a tag from the photo preview. Examples include *Beach*, *Football* and *Dogs*. *Holiday* is marked as a suggestion because travel context is inferred. Some photos receive no tag.
 - **Folders** shows physical directories and filenames. Choose a folder to inspect its contents. The library updates open views when a scan or an edit changes their contents.
 
@@ -69,7 +69,7 @@ Run this command in PowerShell from the project directory.
 .\scripts\build-windows.ps1
 ```
 
-The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.1_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
 
 ## Project files
 

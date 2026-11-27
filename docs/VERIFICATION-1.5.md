@@ -1,6 +1,10 @@
 # Stillroom 1.5 for Windows
 
-## Installed release
+## Group naming in 1.5.1
+
+The desktop regression opens an unnamed group from its card or profile, saves a new name, then checks the remaining naming queue. It also assigns groups to an existing person by clicking a suggestion and by typing the same name. In each case the next visible **Name group** button receives keyboard focus. After the final group, focus moves to the **People** heading.
+
+## Installed 1.5.0 release
 
 On 27 November 2026, the Windows x64 installer upgraded a working 1.4 library. A verified SQLite backup was taken before the upgrade. After reopening through the installed application, all rows in 16 existing catalogue tables matched the backup, including face assignments, album choices, duplicate decisions and seen suggestions. Database integrity and foreign-key checks passed. The upgrade left no scan jobs queued.
 

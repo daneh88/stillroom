@@ -1,5 +1,5 @@
 <script lang="ts">
- import {onDestroy} from 'svelte';
+ import {onDestroy,tick} from 'svelte';
  import {call,media,countLabel,explain,type Person,type Face,type Warn,type Inspect,type SuggestionSummary} from './api';
  import Modal from './Modal.svelte';
  import Gallery from './Gallery.svelte';
@@ -12,6 +12,7 @@
  export let warn:Warn;
  let people:Person[]=[],selected=0,faces:Face[]=[],modal:''|'name'|'merge'|'split'='',editing:Person|undefined,target=0,split=0,name='',busy=false,formError='',loading=true,version=0,faceVersion=0,faceLimit=36,groupLimit=36;
  let reviewing=false, reviewNewFirst=false;
+ let namingGrid:HTMLDivElement|undefined,peopleHeading:HTMLHeadingElement|undefined;
  let section:'people'|'hidden'|'history'='people',hidden:Person[]=[],hiddenVersion=0,hideBusy=false,hiddenLimit=36,hideNotice='';
  async function loadHidden(view:string,r:number){
    const read=++hiddenVersion;if(view!=='hidden')return;
@@ -55,6 +56,7 @@
  }
  async function save(suggestion?:Person){
   if(busy)return;busy=true;formError='';
+  const queueIndex=modal==='name'&&editing&&!editing.name?Math.max(0,unknown.findIndex(p=>p.id===editing!.id)):null;
   try{
    if(modal==='name'&&editing){
     if(suggestion){
@@ -69,7 +71,15 @@
    }
    else if(modal==='merge'&&editing){if(!target)throw Error('Choose a person to merge into.');await call('merge_people',{sourceId:editing.id,targetId:Number(target)});selectMerged(editing.id,Number(target))}
    else if(modal==='split')await call('split_face',{faceId:split});
+   if(queueIndex!==null)selected=0;
    modal='';
+   if(queueIndex!==null){
+    await tick();
+    const buttons=namingGrid?.querySelectorAll<HTMLButtonElement>('[data-name-group]');
+    const next=buttons?.length?buttons[Math.min(queueIndex,buttons.length-1)]:peopleHeading;
+    next?.focus({preventScroll:true});
+    next?.scrollIntoView({block:'nearest'});
+   }
   }catch(e){formError=explain(e)}finally{busy=false}
  }
  onDestroy(()=>{version++;faceVersion++;hiddenVersion++});
@@ -97,7 +107,7 @@
  </details>
  <Gallery person={selected} {revision} {warn} {inspect}/>
 {:else}
- <header class="page-head people-head"><div><h1>People</h1><p>{named.length} named {named.length===1?'person':'people'} <span class="middle-dot">·</span> {unknown.length} to review</p></div>
+ <header class="page-head people-head"><div><h1 bind:this={peopleHeading} tabindex="-1">People</h1><p>{named.length} named {named.length===1?'person':'people'} <span class="middle-dot">·</span> {unknown.length} to review</p></div>
   <div class="button-row"><button class="soft-btn" on:click={()=>section='history'}>Recently accepted</button><button class="soft-btn" on:click={()=>{section='hidden';hideNotice=''}}>Dismissed people</button></div>
  </header>
  {#if hideNotice}<p role="status">{hideNotice}</p>{/if}
@@ -120,8 +130,8 @@
  {#if named.length}<div class="group-heading"><h2>Named people</h2></div><div class="people-grid">{#each named.slice(0,groupLimit) as p(p.id)}
   <button class="person-card" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><strong>{p.name}</strong><small>{countLabel(p.count,'photo')}</small></button>
  {/each}</div>{/if}
- {#if unknown.length}<section class="review-section" class:divided={named.length>0}><div class="group-heading"><h2>Needs a name</h2><span class="pill">{unknown.length}</span></div><div class="review-grid">{#each unknown.slice(0,groupLimit) as p(p.id)}
-  <div class="unknown-card"><button class="unknown-main" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><span><strong>Unnamed person</strong><small>{countLabel(p.count,'photo')}</small></span></button><div class="group-actions"><button class="text-btn" on:click={()=>edit(p,'name')}>Name group <Icon name="next" size={13}/></button><button class="text-btn" disabled={hideBusy} on:click={()=>setHidden(p,true)}>Dismiss</button></div></div>
+ {#if unknown.length}<section class="review-section" class:divided={named.length>0}><div class="group-heading"><h2>Needs a name</h2><span class="pill">{unknown.length}</span></div><div class="review-grid" bind:this={namingGrid}>{#each unknown.slice(0,groupLimit) as p(p.id)}
+  <div class="unknown-card"><button class="unknown-main" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><span><strong>Unnamed person</strong><small>{countLabel(p.count,'photo')}</small></span></button><div class="group-actions"><button class="text-btn" data-name-group on:click={()=>edit(p,'name')}>Name group <Icon name="next" size={13}/></button><button class="text-btn" disabled={hideBusy} on:click={()=>setHidden(p,true)}>Dismiss</button></div></div>
  {/each}</div></section>{/if}
  {#if Math.max(named.length,unknown.length)>groupLimit}<div class="more"><button class="soft-btn" on:click={()=>groupLimit+=36}>Show more people</button></div>{/if}
 {/if}

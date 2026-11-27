@@ -159,6 +159,26 @@ async function main() {
   const named = async name => (await groups()).find(p=>p.name===name);
   const unknownCard = faceId => 'Array.from(document.querySelectorAll(".unknown-main")).find(b=>' +
     'decodeURIComponent(b.querySelector("img").src).split(/[?#]/)[0].endsWith("/face/'+Number(faceId)+'"))';
+  const nameGroup = faceId => app.clickWhere('Array.from(' + unknownCard(faceId) +
+    '?.closest(".unknown-card")?.querySelectorAll("button") ?? []).find(b=>b.innerText.trim()==="Name group")','Name group');
+  const expectNamingList = async (faceId, remaining) => {
+    await app.ready('document.querySelector(".people-head h1")?.innerText==="People"');
+    await app.ready('!(' + unknownCard(faceId) + ')');
+    if (remaining) {
+      await app.ready('document.querySelector(".review-section h2")?.innerText==="Needs a name" && ' +
+        'Number(document.querySelector(".review-section .pill")?.innerText)===' + remaining);
+      await app.ready(`(()=>{
+        const next=document.activeElement;
+        if(!next?.closest(".unknown-card") || next.innerText.trim()!=="Name group") return false;
+        const box=next.getBoundingClientRect();
+        return box.top>=0 && box.bottom<=innerHeight && next.contains(document.elementFromPoint(
+          box.left+box.width/2,box.top+box.height/2));
+      })()`);
+    } else {
+      await app.ready('!document.querySelector(".unknown-card")');
+      await app.ready('document.activeElement===document.querySelector(".people-head h1")');
+    }
+  };
   try {
     app = await launch(exe,scratch);
     await app.ready('document.querySelector(".welcome")');
@@ -216,13 +236,18 @@ async function main() {
     assert.equal(repeat.count,2);
     for (const [file,name] of [['indoors.jpg','Rowan'],['beach.jpg','Maya'],['ada.jpg','Ada']]) {
       const group=byPhoto.get(byName[file].id);
-      await app.clickWhere(unknownCard(group.faceId),'unnamed group '+file);
-      await app.button('Name person');
+      const remaining=(await groups()).filter(p=>!p.name).length-1;
+      if (name==='Rowan') {
+        await app.clickWhere(unknownCard(group.faceId),'unnamed group '+file);
+        await app.button('Name person');
+      } else {
+        await nameGroup(group.faceId);
+      }
       await app.focusText('dialog input',name);
       await app.button('Save name');
       await closeDialog();
       await waitFor(()=>named(name),'saved name '+name);
-      await app.button('All people');
+      await expectNamingList(group.faceId,remaining);
     }
     await app.ready('document.querySelectorAll(".person-card").length===3');
     await screenshot('people','.person-card img, .unknown-card img');
@@ -244,7 +269,7 @@ async function main() {
     await waitFor(async()=> (await named('Rowan'))?.count===2,'merge reflected in catalogue');
     await app.focusText(search,'Rowan');
     await app.ready('document.querySelector(".results-count")?.innerText.includes("2 results")');
-    pass('People grouping across two portraits, naming, split, merge and person-name search.');
+    pass('Naming from an unnamed profile or a group card returns to the updated naming list. Grouping, split, manual merge and person-name search also work.');
 
     await nav('duplicates');
     await app.ready('document.querySelectorAll(".compare-card").length===2');
@@ -321,21 +346,22 @@ async function main() {
     await nav('people');
     const rowanBefore=await named('Rowan');
     for(const useSuggestion of [true,false]){
-      const group=(await groups()).find(g=>!g.name);
+      const queue=(await groups()).filter(g=>!g.name);
+      const group=queue[0];
       assert.ok(group,'A disposable unnamed face group is available');
-      await app.clickWhere(unknownCard(group.faceId),'unnamed face for assignment');
-      await app.button('Name person');
+      await nameGroup(group.faceId);
       await app.focusText('dialog input',useSuggestion?'Row':'  rOwAn  ');
       if(useSuggestion)await app.click('button[aria-label="Assign to Rowan"]');
       else await app.button('Assign to existing person');
       await closeDialog();
-      await app.ready('document.querySelector(".person-detail h1")?.innerText==="Rowan"');
+      await expectNamingList(group.faceId,queue.length-1);
       assert.equal((await named('Rowan')).id,rowanBefore.id);
-      await app.button('All people');
+      const assigned=await app.api('person_faces',{id:rowanBefore.id});
+      assert.ok(assigned.some(face=>face.id===group.faceId),'The chosen group belongs to Rowan');
     }
     assert.equal((await groups()).filter(p=>p.name.trim().toLowerCase()==='rowan').length,1);
     assert.ok((await named('Rowan')).count>rowanBefore.count);
-    pass('Visible partial-name suggestion and case-insensitive typed name assign separate face groups to the existing Rowan identity.');
+    pass('Choosing an existing name suggestion or submitting a case-insensitive match returns to the naming list and merges each group into the existing Rowan identity.');
 
     await nav('tags');
     await app.ready('document.querySelector(".tag-card")');
@@ -418,6 +444,7 @@ async function main() {
     await app.button('Save name');
     await closeDialog();
     assert.equal((await named('Jo')).count,1);
+    await expectNamingList(firstGroup.faceId,0);
 
     const albumName='Days with Jo', renamedAlbum='Family album';
     const openAlbum = name => app.click('.album-card[aria-label="Open '+name+'"]');

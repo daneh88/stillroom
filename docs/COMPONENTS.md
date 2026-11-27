@@ -14,6 +14,8 @@ The Windows installer includes the desktop host, web interface, Python runtime, 
 | YuNet and SFace | Face detection and feature extraction | See the pinned versions and notices in [the models directory](../engine/models/README.md). |
 | TinyCLIP ViT-8M/16 | Local visual tags from photograph pixels and precomputed label vectors | [Pinned model, preparation, hashes and licence](../engine/models/TAGGING.md) |
 | ONNX Runtime | CPU inference for the bundled TinyCLIP vision encoder | [Microsoft ONNX Runtime](https://github.com/microsoft/onnxruntime) |
+| GeoNames cities1000 | Offline town, region and country names for photo locations (`engine/models/places.tsv.gz`, built by `scripts/prepare-places.py`) | [GeoNames](https://www.geonames.org/), CC BY 4.0. See [the notice](../engine/models/PLACES.md). |
+| world-atlas and topojson-client | Offline world map outlines, derived from Natural Earth (public domain) | [world-atlas](https://github.com/topojson/world-atlas) and [topojson-client](https://github.com/topojson/topojson-client), ISC |
 | watchdog | Native filesystem change events from indexed folders | [watchdog](https://github.com/gorakhargosh/watchdog) |
 | Instrument Serif and DM Sans | Display and interface fonts | [instrumentserif](https://github.com/google/fonts/tree/main/ofl/instrumentserif) and [dmsans](https://github.com/google/fonts/tree/main/ofl/dmsans) |
 

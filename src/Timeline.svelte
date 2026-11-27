@@ -5,6 +5,7 @@
  import Icon from './Icon.svelte';
  import Modal from './Modal.svelte';
  import Segmented from './Segmented.svelte';
+ import LocationPicker from './LocationPicker.svelte';
  import TimelineFilters from './TimelineFilters.svelte';
 
  export let query='',order:'oldest'|'newest'='newest',revision=0,emptyTitle='No photos found',emptyText='';
@@ -109,6 +110,8 @@
   try{await call('set_stack_pick',{photoIds:[id]});stack=[];notice='Stack cover updated.'}
   catch(e){warn(e)}finally{editing=false}
  }
+ let locating=false;
+ function located(message:string){locating=false;notice=message;selected=new Set();selecting=false}
  // Thumbnails fade in once decoded instead of popping in.
  function loaded(event:Event){(event.currentTarget as HTMLImageElement).classList.add('loaded')}
  onMount(()=>{measure()});
@@ -135,6 +138,7 @@
   <button class="soft-btn" disabled={!selected.size||editing} on:click={()=>flag([...selected],'favourite',collection!=='favourites')}>{collection==='favourites'?'Remove from favourites':'Favourite'}</button>
   <button class="soft-btn" disabled={!selected.size||editing} on:click={()=>flag([...selected],'archived',collection!=='archive')}>{collection==='archive'?'Unarchive':'Archive'}</button>
   <button class="soft-btn" disabled={!selected.size||editing} on:click={()=>{date='';dateEditor=true}}>Change date</button>
+  <button class="soft-btn" disabled={!selected.size||editing} on:click={()=>locating=true}><Icon name="pin" size={15}/>Set location</button>
  </div>
 {/if}
 {#if query&&!first}<p class="results-count">{countLabel(index.total,'result')}</p>{/if}
@@ -193,6 +197,8 @@
   </div>
  </Modal>
 {/if}
+{#if locating}<LocationPicker photoIds={[...selected]} close={()=>locating=false} saved={located}/>{/if}
+
 <style>
  .timeline-tools,.tool-actions,.layout-settings,.selection-bar,.date-rail{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
  .timeline-tools{justify-content:space-between;gap:12px;margin-bottom:12px}

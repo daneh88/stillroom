@@ -197,3 +197,5 @@ dialog:has(>.lightbox) .light-image{height:min(72vh,860px)}
 .setting-options .soft-btn{border:0;background:transparent;box-shadow:none;min-height:30px;padding:5px 12px;color:var(--muted)}
 .setting-options .soft-btn:hover:enabled{background:transparent;color:var(--ink);transform:none}
 .setting-options .soft-btn[aria-pressed=true]{background:var(--raised);color:var(--ink);box-shadow:var(--shadow-1),0 0 0 1px var(--line)}
+/* Search fields keep their single rounded box inside dialogs too. */
+dialog .search-box input{border:0!important;background:none!important;box-shadow:none!important;padding:0;min-height:0}

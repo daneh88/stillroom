@@ -518,7 +518,7 @@ class Catalogue:
                 preview = self.data / "previews" / (str(row["id"])+".jpg")
                 if movie.get("videoId") != row["id"] and not preview.is_file():
                     media.atomic_jpeg(media.read_image(original,2400),preview,90)
-                return {**photo_dict(row),"tags":tags.for_photo(db,row["id"]),**movie}
+                return {**photo_dict(row),"tags":tags.for_photo(db,row["id"]),"location":places.photo_location(db,row["id"]),**movie}
         if method in ("keep_both","recycle"):
             with self.files_lock:
                 db.execute("BEGIN IMMEDIATE")

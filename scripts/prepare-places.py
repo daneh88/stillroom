@@ -1,7 +1,7 @@
 """Build engine/models/places.tsv.gz, Stillroom's offline place-name gazetteer.
 
 Source: GeoNames (https://www.geonames.org), licensed CC BY 4.0. The output keeps
-every populated place of 1,000+ people with its region and country name:
+every populated place of 1,000+ people (except districts within a town) with its region and country name:
 
     name <TAB> region <TAB> country <TAB> country code <TAB> lat <TAB> lon <TAB> population
 
@@ -47,6 +47,9 @@ with zipfile.ZipFile(fetch("cities1000.zip")) as archive:
         for line in io.TextIOWrapper(raw, encoding="utf8"):
             cols = line.rstrip("\n").split("\t")
             name, lat, lon, country, admin1, population = cols[1], cols[4], cols[5], cols[8], cols[10], cols[14]
+            # Skip districts within a town (PPLX), so a photo in central Lisbon is labelled Lisbon.
+            if cols[7] in ("PPLX", "PPLH", "PPLQ", "PPLW"):
+                continue
             rows.append((name, regions.get(f"{country}.{admin1}", ""), countries.get(country, country), country,
                          f"{float(lat):.4f}", f"{float(lon):.4f}", population or "0"))
 

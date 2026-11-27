@@ -2,7 +2,8 @@ import {invoke,convertFileSrc} from '@tauri-apps/api/core';
 
 export interface PhotoTag {name:string;inferred:boolean;score:number}
 export interface Tag {name:string;count:number;inferred:boolean}
-export interface Photo {id:number;name:string;path:string;folder:string;captured:string;width:number;height:number;bytes:number;format:string;videoId?:number;duration?:number;tags?:PhotoTag[]}
+export interface PhotoLocation {lat:number;lon:number;source:'exif'|'video'|'manual';label:string;placeId:number|null}
+export interface Photo {id:number;name:string;path:string;folder:string;captured:string;width:number;height:number;bytes:number;format:string;videoId?:number;duration?:number;tags?:PhotoTag[];location?:PhotoLocation|null}
 export interface Root {id:number;path:string;mode:'index'|'copy';destination?:string;lastError?:string|null}
 export interface Folder {path:string;count:number}
 export interface Album {id:number;name:string;count:number;coverId:number|null;personIds:number[];peopleMode?:'any'|'all';tags?:string[];dateFrom?:string;dateTo?:string}
@@ -14,7 +15,13 @@ export interface Pair {a:Photo;b:Photo}
 export interface Job {state:'running'|'idle'|'paused'|'error';phase:string;done:number;total:number;errors:number;message:string}
 export interface Library {total:number;roots:Root[];job:Job;people:number;exact:number;similar:number}
 export interface Page<T> {items:T[];total:number}
-export type View='timeline'|'albums'|'people'|'folders'|'duplicates'|'tags';
+export type View='timeline'|'memories'|'albums'|'people'|'places'|'folders'|'duplicates'|'tags';
+export type MapPoint=[id:number,lat:number,lon:number,favourite:number,place:number|null];
+export interface PlaceCount {id:number;label:string;town:string;region:string;country:string;n:number;lat:number;lon:number;cover:number}
+export interface CountryCount {country:string;country_code:string;n:number;lat:number;lon:number;cover:number}
+export interface PlacesSummary {countries:CountryCount[];places:PlaceCount[];missing:number;pending:number}
+export interface PlaceHit {label:string;lat:number;lon:number;id?:number;n?:number}
+export interface Focus {lat:number;lon:number;zoom?:number;place?:number;label?:string}
 export type Warn=(error:unknown)=>void;
 export type PhotoRef=Pick<Photo,'id'>;
 export type Inspect=(id:number,items?:PhotoRef[])=>void;
@@ -31,5 +38,5 @@ export function dayLabel(iso:string,options:Intl.DateTimeFormatOptions={day:'num
 }
 export function explain(error:unknown){return error instanceof Error?error.message:String(error||'The operation could not be completed.');}
 export const num=(n:number)=>n.toLocaleString('en-GB');
-export const countLabel=(n:number,word:string)=>num(n)+' '+word+(n===1?'':'s');
+export const countLabel=(n:number,word:string,plural=word+'s')=>num(n)+' '+(n===1?word:plural);
 export const matchLabel=(n:number)=>num(n)+(n===1?' match':' matches');

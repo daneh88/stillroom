@@ -160,8 +160,12 @@ class Gazetteer:
             idx = self._candidates(lat, lon, reach)
             if len(idx):
                 distance = _haversine(lat, lon, self.lats[idx], self.lons[idx])
-                best = int(idx[int(np.argmin(distance))])
-                near = float(distance.min()) <= NEARBY_KM
+                # Larger towns win over a nearby hamlet: central London is "London",
+                # but a photo in a village 20 km from a city keeps the village's name.
+                weight = 1 + np.log10(np.maximum(self.population[idx], 1000) / 1000)
+                choice = int(np.argmin(np.where(distance <= NEARBY_KM, distance / weight, np.inf)))
+                near = bool(distance[choice] <= NEARBY_KM)
+                best = int(idx[choice if near else int(np.argmin(distance))])
                 return {"town": self.names[best] if near else "", "region": self.regions[best],
                         "country": self.countries[best], "country_code": self.codes[best]}
         return None
@@ -299,7 +303,7 @@ class Backfill:
 VISIBLE = """p.available=1 AND p.id NOT IN (SELECT photo_id FROM photo_flags WHERE archived=1)
  AND NOT EXISTS(SELECT 1 FROM live_pairs lp JOIN photos still ON still.id=lp.still_id
  WHERE lp.movie_id=p.id AND still.available=1)"""
-READS = {"map_points", "places_summary", "place_search"}
+READS = {"map_points", "places_summary", "place_search", "map_labels"}
 WRITES = {"set_location"}
 
 
@@ -313,17 +317,34 @@ def photo_filter(parts, values, params):
         span = "l.lon BETWEEN ? AND ?" if west <= east else "(l.lon>=? OR l.lon<=?)"
         parts.append(f"p.id IN (SELECT l.photo_id FROM photo_locations l WHERE l.lat BETWEEN ? AND ? AND {span})")
         values.extend((south, north, west, east))
+    if params.get("country"):
+        parts.append("p.id IN (SELECT l.photo_id FROM photo_locations l JOIN places pl ON pl.id=l.place_id WHERE pl.country=?)")
+        values.append(str(params["country"]))
     if params.get("located") is False:
         parts.append("p.id NOT IN (SELECT photo_id FROM photo_locations)")
 
 
+def photo_location(db, photo_id):
+    row = db.execute("""SELECT l.lat,l.lon,l.source,pl.label,pl.id FROM photo_locations l
+        LEFT JOIN places pl ON pl.id=l.place_id WHERE l.photo_id=?""", (photo_id,)).fetchone()
+    return {"lat": row[0], "lon": row[1], "source": row[2], "label": row[3] or "", "placeId": row[4]} if row else None
+
+
 def dispatch(app, db, method, p):
+    if method == "map_labels":
+        gazetteer = Gazetteer.load(app.models)
+        if gazetteer is None:
+            return {"cities": []}
+        keep = np.nonzero(gazetteer.population >= 40000)[0]
+        keep = keep[np.argsort(-gazetteer.population[keep])]
+        return {"cities": [[gazetteer.names[i], round(float(gazetteer.lats[i]), 3), round(float(gazetteer.lons[i]), 3),
+                            int(gazetteer.population[i])] for i in keep]}
     if method == "map_points":
         db.execute("BEGIN")
-        rows = db.execute(f"""SELECT p.id,l.lat,l.lon,COALESCE(f.favourite,0) fav FROM photo_locations l
+        rows = db.execute(f"""SELECT p.id,l.lat,l.lon,COALESCE(f.favourite,0) fav,l.place_id FROM photo_locations l
             JOIN photos p ON p.id=l.photo_id LEFT JOIN photo_flags f ON f.photo_id=p.id
             WHERE {VISIBLE} ORDER BY p.captured DESC,p.id DESC""").fetchall()
-        return {"points": [[r[0], round(r[1], 5), round(r[2], 5), r[3]] for r in rows]}
+        return {"points": [[r[0], round(r[1], 5), round(r[2], 5), r[3], r[4]] for r in rows]}
     if method == "places_summary":
         db.execute("BEGIN")
         countries = db.execute(f"""SELECT pl.country,pl.country_code,COUNT(*) n,AVG(l.lat) lat,AVG(l.lon) lon,

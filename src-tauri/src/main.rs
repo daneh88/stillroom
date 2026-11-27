@@ -77,6 +77,7 @@ const METHODS: &[&str] = &[
     "places_summary",
     "place_search",
     "set_location",
+    "map_labels",
 ];
 
 struct Process {

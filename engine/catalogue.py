@@ -13,6 +13,7 @@ import match_notice
 import storage
 import text_index
 import derivatives
+import places
 import people_review
 import media
 import phone_transfer
@@ -241,6 +242,8 @@ class Catalogue:
             text_index.init(db)
             self.text_index=text_index.TextIndex(self,db)
             self.derivatives=derivatives.Upgrade(self)
+            db.executescript(places.SCHEMA)
+            self.metadata=places.Backfill(self)
             previous = db.execute("SELECT value FROM settings WHERE key='semantic_version'").fetchone()
             if previous is None or previous[0] != tags.MODEL_VERSION:
                 count = db.execute("SELECT COUNT(*) FROM photos WHERE available=1").fetchone()[0]
@@ -374,8 +377,9 @@ class Catalogue:
                     UNION SELECT pp.id FROM photo_tags t JOIN tag_scans s USING(content_hash)
                     JOIN photos pp ON pp.available=1 AND pp.hash=t.content_hash
                     WHERE s.model_version=? AND instr(lower(t.name),lower(?))>0
-                    UNION SELECT pp.id FROM ocr_search o JOIN photos pp ON pp.hash=o.content_hash WHERE ocr_search MATCH ?)""")
-                values.extend([literal,literal,tags.MODEL_VERSION,term,literal])
+                    UNION SELECT pp.id FROM ocr_search o JOIN photos pp ON pp.hash=o.content_hash WHERE ocr_search MATCH ?
+                    UNION SELECT l.photo_id FROM photo_locations l JOIN places pl ON pl.id=l.place_id WHERE instr(lower(pl.label),lower(?))>0)""")
+                values.extend([literal,literal,tags.MODEL_VERSION,term,literal,term])
                 continue
             escaped = term.replace("!","!!").replace("%","!%").replace("_","!_")
             text = "%"+escaped+"%"
@@ -383,8 +387,10 @@ class Catalogue:
               (SELECT 1 FROM unignored_faces f JOIN people g ON g.id=f.person_id WHERE f.photo_id=p.id AND g.name LIKE ? ESCAPE '!')
               OR p.hash IN (SELECT t.content_hash FROM photo_tags t JOIN tag_scans s USING(content_hash)
               WHERE s.model_version=? AND t.name LIKE ? ESCAPE '!')
-              OR p.hash IN (SELECT content_hash FROM ocr_search WHERE content LIKE ? ESCAPE '!'))""")
-            values.extend([text, text, text, tags.MODEL_VERSION, text, text])
+              OR p.hash IN (SELECT content_hash FROM ocr_search WHERE content LIKE ? ESCAPE '!')
+              OR p.id IN (SELECT l.photo_id FROM photo_locations l JOIN places pl ON pl.id=l.place_id WHERE pl.label LIKE ? ESCAPE '!'))""")
+            values.extend([text, text, text, tags.MODEL_VERSION, text, text, text])
+        places.photo_filter(parts,values,params)
         if any(params.get(key) for key in ("personIds","tags","dateFrom","dateTo")):
             albums.filter_rules(parts,values,params)
         return " FROM photos p WHERE " + " AND ".join(parts), values
@@ -431,6 +437,8 @@ class Catalogue:
             return self.transfers.start({"library_backup":"backup","library_restore":"restore","album_export":"export"}[method],p)
         if method in ("albums","create_album","update_album","delete_album","album_add","album_remove"):
             return albums.dispatch(db,method,p)
+        if method in places.READS or method in places.WRITES:
+            return places.dispatch(self,db,method,p)
         if method == "status": return self.status(db)
         if method == "photos": return self.photos(db,p)
         if method == "timeline_index":

@@ -78,6 +78,33 @@ def _content_id(meta):
     return ""
 
 
+def _location(raw):
+    """udta/©xyz: a 16-bit length and language, then an ISO 6709 string."""
+    import places
+    raw = bytes(raw)
+    if len(raw) > 4:
+        length = int.from_bytes(raw[:2], "big")
+        found = places.read_iso6709(raw[4:4+length])
+        if found: return found
+    return places.read_iso6709(raw) if raw else None
+
+
+def _meta_location(meta):
+    import places
+    meta = bytes(meta)
+    boxes = dict(_boxes(meta))
+    if b"keys" not in boxes:
+        boxes = dict(_boxes(meta[4:]))
+    keys = list(_boxes(boxes.get(b"keys", b"")[8:]))
+    for index, (namespace,key) in enumerate(keys, 1):
+        if namespace == b"mdta" and key == b"com.apple.quicktime.location.ISO6709":
+            for kind, item in _boxes(boxes.get(b"ilst", b"")):
+                if int.from_bytes(kind,"big") == index:
+                    raw = dict(_boxes(item)).get(b"data",b"")
+                    return places.read_iso6709(bytes(raw[8:]))
+    return None
+
+
 def _quicktime(path):
     size = path.stat().st_size
     with path.open("rb") as source:
@@ -115,9 +142,13 @@ def _quicktime(path):
                         header = track.get(b"tkhd", b"")
                         if len(header)>=8: info["size"] = tuple(v>>16 for v in struct.unpack(">II",header[-8:]))
                 elif name in (b"udta",b"meta"):
-                    meta = dict(_boxes(value)).get(b"meta",b"") if name==b"udta" else value
+                    children = dict(_boxes(value)) if name==b"udta" else {}
+                    meta = children.get(b"meta",b"") if name==b"udta" else value
                     marker = _content_id(meta)
                     if marker: info["content_id"] = marker
+                    where = _location(children.get(b"\xa9xyz",b"")) if name==b"udta" else None
+                    where = where or _meta_location(meta)
+                    if where and "location" not in info: info["location"] = where
             return info, video
     return {}, False
 
@@ -155,7 +186,7 @@ def inspect_movie(path, fallback):
     else:
         raise ValueError("Could not read this video file.")
     captured = info.get("captured") or datetime.fromtimestamp(fallback).isoformat(timespec="seconds")
-    return width,height,captured,fmt[1:].upper(),poster,None,None,duration,info.get("content_id","")
+    return width,height,captured,fmt[1:].upper(),poster,None,None,duration,info.get("content_id",""),info.get("location")
 
 
 def store(db, pid, movie, duration, content_id):

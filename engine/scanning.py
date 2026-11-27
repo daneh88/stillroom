@@ -6,6 +6,7 @@ from pathlib import Path
 
 import faces
 import media
+import places
 import tags
 import video_media
 from catalogue import active_photo, checked_file, connect
@@ -120,7 +121,7 @@ def refresh_similarity(db, pid, digest, phash, colour, width, height, changed):
 
 def index_image(app, db, path, digest, metadata):
     size, mtime = media.signature(path)
-    width,height,captured,fmt,thumbnail,phash,colour,duration,content_id = metadata
+    width,height,captured,fmt,thumbnail,phash,colour,duration,content_id,location = metadata
     path_key = media.key(path)
     existing = db.execute("""SELECT p.id,p.hash,p.available,o.captured AS corrected FROM photos p
         LEFT JOIN capture_overrides o ON o.photo_id=p.id AND o.content_hash=?
@@ -136,6 +137,8 @@ def index_image(app, db, path, digest, metadata):
     pid = db.execute("SELECT id FROM photos WHERE path_key=?", (path_key,)).fetchone()[0]
     changed = existing is not None and existing["hash"] != digest
     video_media.store(db,pid,duration is not None,duration,content_id)
+    places.store(db,places.Gazetteer.load(app.models),pid,digest,location,"video" if duration is not None else "exif")
+    db.execute("INSERT OR REPLACE INTO metadata_checked VALUES(?,?,?)",(pid,digest,places.VERSION))
     if phash and (not existing or changed or not existing["available"]):
         refresh_similarity(db,pid,digest,phash,colour,width,height,changed)
     if changed:
@@ -348,6 +351,7 @@ def run_scanner(app):
             if not job:
                 if app.text_index.step(db): continue
                 if app.derivatives.step(db): continue
+                if app.metadata.step(db): continue
                 app.wake.wait(1.0)
                 app.wake.clear()
                 continue

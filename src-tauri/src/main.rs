@@ -73,6 +73,10 @@ const METHODS: &[&str] = &[
     "name_person",
     "merge_people",
     "split_face",
+    "map_points",
+    "places_summary",
+    "place_search",
+    "set_location",
 ];
 
 struct Process {

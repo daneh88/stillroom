@@ -74,18 +74,47 @@ def guarded_original(row, *, allow_delete):
         yield path,stream
 
 
+DATE_TEXT = re.compile(r"(\d{4})[:-](\d{2})[:-](\d{2})[T ](\d{2}):(\d{2}):(\d{2})")
+XMP_DATES = re.compile(rb"(?:exif:DateTimeOriginal|photoshop:DateCreated|xmp:CreateDate)\s*(?:=\s*[\"']|>)\s*([0-9:T -]{19})")
+
+
+def _parse_date(raw):
+    if isinstance(raw, bytes):
+        raw = raw.decode("ascii", "ignore")
+    if isinstance(raw, str):
+        value = DATE_TEXT.match(raw.strip())
+        if value:
+            with contextlib.suppress(ValueError):
+                moment = datetime(*map(int, value.groups()))
+                if moment.year >= 1826:
+                    return moment.isoformat(timespec="seconds")
+    return None
+
+
+def _xmp(image):
+    raw = image.info.get("xmp") or image.info.get("XML:com.adobe.xmp") or b""
+    return raw.encode("utf8", "ignore") if isinstance(raw, str) else bytes(raw)
+
+
 def capture_date(image, fallback):
+    """The moment a photo was taken, preferring camera metadata over the file's modified time."""
     exif = image.getexif()
     nested = exif.get_ifd(34665) if 34665 in exif else {}
-    for source, tag in ((nested, 36867), (exif, 36867), (nested, 36868), (exif, 36868), (exif, 306)):
-        raw = source.get(tag)
-        if isinstance(raw, bytes):
-            raw = raw.decode("ascii", "ignore")
-        if isinstance(raw, str):
-            value = re.match(r"(\d{4})[:-](\d{2})[:-](\d{2})[T ](\d{2}):(\d{2}):(\d{2})", raw)
-            if value:
-                with contextlib.suppress(ValueError):
-                    return datetime(*map(int, value.groups())).isoformat(timespec="seconds")
+    for source, tag in ((nested, 36867), (exif, 36867), (nested, 36868), (exif, 36868)):
+        found = _parse_date(source.get(tag))
+        if found:
+            return found
+    for match in XMP_DATES.finditer(_xmp(image)):
+        found = _parse_date(match.group(1))
+        if found:
+            return found
+    found = _parse_date(exif.get(306))
+    if found:
+        return found
+    import places
+    found = places.gps_datetime(exif)
+    if found:
+        return found
     return datetime.fromtimestamp(fallback).isoformat(timespec="seconds")
 
 
@@ -123,6 +152,8 @@ def inspect_photo(path, fallback):
         captured = capture_date(source, fallback)
         fmt = source.format or path.suffix[1:].upper()
         content_id = video_media.still_identifier(source)
+        import places
+        location = places.read_gps(source.getexif())
         preview = rgb_image(source, THUMB_SIZE)
     measured = preview.copy()
     measured.thumbnail((SIMILARITY_SIZE, SIMILARITY_SIZE), Image.Resampling.LANCZOS)
@@ -132,7 +163,7 @@ def inspect_photo(path, fallback):
     threshold = np.median(dct[1:])
     phash = int.from_bytes(np.packbits(dct > threshold).tobytes(), "big")
     colour = tiny.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
-    return (width, height, captured, fmt, preview, f"{phash:016x}", bytes(colour), None, content_id)
+    return (width, height, captured, fmt, preview, f"{phash:016x}", bytes(colour), None, content_id, location)
 
 
 def atomic_jpeg(image, target, quality):

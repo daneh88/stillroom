@@ -97,6 +97,19 @@ class OfflineFaces(unittest.TestCase):
         self.assertEqual(self.db.execute(
             "SELECT content_hash FROM face_scans WHERE photo_id=1").fetchone()[0], "blank")
 
+    def test_named_person_survives_rescan_that_moves_their_only_face(self):
+        self.scan(1, "indoors")
+        person = faces.people(self.db)[0]["id"]
+        with self.db:
+            faces.name_person(self.db, person, "Grandma")
+        path = FIXTURES / "indoors.jpg"
+        with Image.open(path) as image:
+            rotated = image.rotate(90, expand=True)
+        with self.db:
+            self.db.execute("UPDATE photos SET hash='rotated' WHERE id=1")
+            self.engine.process(self.db, 1, rotated, "rotated")
+        self.assertEqual(self.db.execute("SELECT name FROM people WHERE id=?", (person,)).fetchone()[0], "Grandma")
+
     def test_missing_model_is_reported_without_marking_complete(self):
         self.engine = faces.FaceEngine(self.data / "missing_models", self.data)
         with self.assertRaisesRegex(FileNotFoundError, "Bundled face model"):

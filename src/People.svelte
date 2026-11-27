@@ -68,8 +68,8 @@
   try{
    if(modal==='name'&&editing){
     if(suggestion){
-     await call('merge_people',{sourceId:editing.id,targetId:suggestion.id});
-     selectMerged(editing.id,suggestion.id);
+     const merged=await call<{ok:true;id:number}>('merge_people',{sourceId:editing.id,targetId:suggestion.id});
+     selectMerged(merged.id===editing.id?suggestion.id:editing.id,merged.id);
     }else{
      if(!name.trim())throw Error('Enter a name.');
      const result=await call<{ok:true;id:number}>('name_person',{id:editing.id,name:name.trim()});
@@ -77,7 +77,7 @@
      else people=people.map(p=>p.id===result.id?{...p,name:name.trim()}:p);
     }
    }
-   else if(modal==='merge'&&editing){if(!target)throw Error('Choose a person to merge into.');await call('merge_people',{sourceId:editing.id,targetId:Number(target)});selectMerged(editing.id,Number(target))}
+   else if(modal==='merge'&&editing){if(!target)throw Error('Choose a person to merge into.');const merged=await call<{ok:true;id:number}>('merge_people',{sourceId:editing.id,targetId:Number(target)});selectMerged(merged.id===editing.id?Number(target):editing.id,merged.id)}
    else if(modal==='split')await call('split_face',{faceId:split});
    if(queueIndex!==null)selected=0;
    modal='';

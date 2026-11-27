@@ -133,6 +133,48 @@ def confirmed_pair(db, left, right):
     return first, second
 
 
+NO_RECYCLE_BIN = ("Windows can't move files on this drive to the Recycle Bin, so Stillroom left it in place. "
+                  "Delete it yourself if you no longer need it.")
+
+
+def _bitbucket_settings(volume):
+    """Return (NukeOnDelete, MaxCapacity MB) for a volume GUID path, when recorded."""
+    import winreg
+    guid = volume.rstrip("\\").rsplit("Volume", 1)[-1]
+    base = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket"
+    values = {}
+    # The per-volume setting wins; the global key covers older Windows layouts.
+    for key in (base + "\\Volume\\" + guid, base):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+                for name in ("NukeOnDelete", "MaxCapacity"):
+                    if name not in values:
+                        with contextlib.suppress(OSError):
+                            values[name] = int(winreg.QueryValueEx(handle, name)[0])
+        except OSError:
+            continue
+    return values.get("NukeOnDelete", 0), values.get("MaxCapacity")
+
+
+def recycle_supported(path, size):
+    """Refuse files Windows would silently delete permanently instead of recycling."""
+    if os.name != "nt":
+        return
+    import win32file
+    root = os.path.splitdrive(os.path.abspath(path))[0] + "\\"
+    if win32file.GetDriveType(root) in (win32file.DRIVE_REMOTE, win32file.DRIVE_REMOVABLE):
+        raise ValueError(NO_RECYCLE_BIN)
+    try:
+        volume = win32file.GetVolumeNameForVolumeMountPoint(root)
+    except Exception:
+        raise ValueError(NO_RECYCLE_BIN)
+    nuke, capacity = _bitbucket_settings(volume)
+    if nuke:
+        raise ValueError(NO_RECYCLE_BIN)
+    if capacity is not None and size > capacity * 1024 * 1024:
+        raise ValueError("This file is larger than the Recycle Bin allows on its drive, so Stillroom left it in place.")
+
+
 def recycle_file(path):
     if os.name == "nt":
         # This implementation uses IFileOperation with FOFX_RECYCLEONDELETE.
@@ -157,6 +199,7 @@ def recycle_checked(db, selected, kept):
     with guarded_original(kept,allow_delete=False) as (keeper,_), guarded_original(selected,allow_delete=True) as (removed,_):
         if os.path.samefile(keeper,removed):
             raise ValueError("These paths already share the same file on disk.")
+        recycle_supported(removed, selected["bytes"])
         db.execute("INSERT INTO recycle_intents VALUES(?)", (selected["id"],))
         db.commit()
         try:

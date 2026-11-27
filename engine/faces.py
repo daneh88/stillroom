@@ -72,11 +72,17 @@ def _overlap(a, b):
     return intersection / max(1e-12, aw * ah + bw * bh - intersection)
 
 
+CROP_SIZE = 640
+
+
 class FaceEngine:
     def __init__(self, models_dir, data_dir):
         self.models_dir = Path(models_dir)
         self.crop_dir = Path(data_dir) / "faces"
         self.crop_dir.mkdir(parents=True, exist_ok=True)
+        # Crops for face rows created in the open transaction. The scanner
+        # removes them if that transaction rolls back.
+        self.new_crops = []
         self.detector = None
         self.recogniser = None
         self.lock = Lock()
@@ -152,6 +158,11 @@ class FaceEngine:
             result.append((box, embedding))
         return result
 
+    def discard_new_crops(self):
+        for path in self.new_crops:
+            path.unlink(missing_ok=True)
+        self.new_crops.clear()
+
     def _write_crop(self, image, box, face_id):
         x, y, w, h = box
         width, height = image.size
@@ -160,7 +171,7 @@ class FaceEngine:
         left = max(0, min(width - side, round(centre_x - side / 2)))
         top = max(0, min(height - side, round(centre_y - side / 2)))
         crop = image.crop((left, top, left + side, top + side)).convert("RGB")
-        crop.thumbnail((320, 320), Image.Resampling.LANCZOS)
+        crop.thumbnail((CROP_SIZE, CROP_SIZE), Image.Resampling.LANCZOS)
         atomic_jpeg(crop, self.crop_dir / f"{face_id}.jpg", quality=88)
 
     def copy_cached(self, db, photo_id, content_hash):
@@ -195,6 +206,7 @@ class FaceEngine:
                 except OSError:
                     shutil.copyfile(source, staged)
                 os.replace(staged, self.crop_dir / f"{face_id}.jpg")
+                self.new_crops.append(self.crop_dir / f"{face_id}.jpg")
             finally:
                 staged.unlink(missing_ok=True)
         db.execute("INSERT INTO face_scans(photo_id,content_hash) VALUES(?,?) "
@@ -247,8 +259,11 @@ class FaceEngine:
                     "INSERT INTO faces(photo_id,person_id,embedding,x,y,w,h) VALUES(?,?,?,?,?,?,?)",
                     (photo_id, person_id, vector.tobytes(), *box),
                 ).lastrowid
+                self.new_crops.append(self.crop_dir / f"{face_id}.jpg")
             self._write_crop(oriented_image, box, face_id)
-        db.executemany("DELETE FROM people WHERE id=? AND NOT EXISTS "
+        # Named people keep their identity, albums and history after losing
+        # their last face; only empty unnamed groups are removed.
+        db.executemany("DELETE FROM people WHERE id=? AND name='' AND NOT EXISTS "
                        "(SELECT 1 FROM faces WHERE person_id=people.id)",
                        [(row[1],) for row in previous])
         db.execute("INSERT INTO face_scans(photo_id,content_hash) VALUES(?,?) "
@@ -318,7 +333,11 @@ def merge_people(db, source_id, target_id, on_merge=None):
         "SELECT count(*) FROM people WHERE id IN (?,?)", (source_id, target_id)
     ).fetchone()[0] != 2:
         raise ValueError("Choose two different existing people to merge.")
-    if db.execute("SELECT name FROM people WHERE id=?", (target_id,)).fetchone()[0]:
+    names = dict(db.execute("SELECT id,name FROM people WHERE id IN (?,?)", (source_id,target_id)))
+    if names[source_id] and not names[target_id]:
+        # Merging a named person into an unnamed group keeps the named person.
+        source_id, target_id = target_id, source_id
+    if names[target_id]:
         face_matching.mark_group(db,source_id)
         # Prefer the target's existing cover, otherwise carry the source choice
         # before moving its faces so the reassignment trigger preserves it.
@@ -333,7 +352,7 @@ def merge_people(db, source_id, target_id, on_merge=None):
     if on_merge:
         on_merge(db,source_id,target_id)
     db.execute("DELETE FROM people WHERE id=?", (source_id,))
-    return {"ok": True}
+    return {"ok": True, "id": target_id}
 
 
 def split_face(db, face_id):

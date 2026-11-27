@@ -288,6 +288,7 @@ def recognise(app, db, jid, root_id, cursor):
             for (pid,) in rows:
                 checkpoint(app,db)
                 with app.files_lock, db:
+                    app.engine.new_crops.clear()
                     try:
                         row = active_photo(db,pid)
                         face_done = root_id is None or app.engine.copy_cached(db,pid,row["hash"])
@@ -306,6 +307,7 @@ def recognise(app, db, jid, root_id, cursor):
                                 tags.store(db,row["hash"],task.result())
                     except Exception as error:
                         db.rollback()
+                        app.engine.discard_new_crops()
                         if "model" in str(error).lower():
                             raise
                         record_error(db,jid,f"Analysis for photo {pid}: {error}")

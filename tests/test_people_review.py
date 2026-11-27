@@ -118,6 +118,15 @@ class PeopleReviewTests(unittest.TestCase):
             self.db.execute("DELETE FROM photos WHERE id=?",(self.photo(self.second),))
         self.assertIsNone(self.call("people")[0]["coverFaceId"])
 
+    def test_merging_named_person_into_unnamed_group_keeps_the_name_and_cover(self):
+        cover = self.call("person_faces",id=self.target)[0]["id"]
+        self.call("set_person_cover",id=self.target,faceId=cover)
+        result = self.call("merge_people",sourceId=self.target,targetId=self.source)
+        self.assertEqual(result["id"],self.target)
+        people = self.call("people")
+        self.assertEqual([(p["id"],p["name"],p["count"],p["coverFaceId"]) for p in people],
+                         [(self.target,"Robin",3,cover)])
+
     def test_hide_reopen_restore_and_cached_import(self):
         preview = self.call("preview_match_batch",id=self.target)
         self.assertEqual(preview["count"],2)

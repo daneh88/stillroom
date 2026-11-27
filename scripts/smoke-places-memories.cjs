@@ -56,6 +56,12 @@ async function main(){
   const summary=await app.api('places_summary');
   assert.deepEqual(summary.countries.map(c=>c.country).sort(),['Portugal','United Kingdom']);
   assert.equal(summary.missing,1);
+  // The map glides to frame the pins; click only once the pins have stopped moving.
+  let last='';
+  await waitFor(async()=>{
+   const now=await app.evaluate('JSON.stringify([...document.querySelectorAll("[data-map-pin]")].map(p=>{const r=p.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y)]}))');
+   const still=now===last;last=now;return still;
+  },'map to settle');
   await app.click('[data-map-pin="3"]');
   await app.ready('document.querySelectorAll("[data-place-photos] .photo-tile").length===3');
   await app.ready('document.querySelector(".place-panel h2")?.textContent==="Lisbon"');

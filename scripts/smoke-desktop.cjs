@@ -113,7 +113,9 @@ async function launch(exe, scratch) {
     const button = label => click('button',label);
     const focusText = async (selector, value) => {
       await click(selector);
-      await evaluate('document.activeElement.select()');
+      // A dialog that has just opened may move focus to its first button after the
+      // click lands; put focus back on the field that was clicked before typing.
+      await evaluate('(()=>{const e=' + select(selector) + ';if(document.activeElement!==e)e.focus();e.select()})()');
       await send('Input.insertText',{text:value});
     };
     const api = (method, params={}) => evaluate('window.__TAURI_INTERNALS__.invoke("api",' + quote({method, params}) + ')');

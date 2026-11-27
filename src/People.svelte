@@ -4,6 +4,7 @@
  import Modal from './Modal.svelte';
  import Gallery from './Gallery.svelte';
  import FaceSuggestions from './FaceSuggestions.svelte';
+ import AcceptedMatches from './AcceptedMatches.svelte';
  import Icon from './Icon.svelte';
  export let revision:number;
  export let suggestions:SuggestionSummary;
@@ -11,6 +12,21 @@
  export let warn:Warn;
  let people:Person[]=[],selected=0,faces:Face[]=[],modal:''|'name'|'merge'|'split'='',editing:Person|undefined,target=0,split=0,name='',busy=false,formError='',loading=true,version=0,faceVersion=0,faceLimit=36,groupLimit=36;
  let reviewing=false, reviewNewFirst=false;
+ let section:'people'|'hidden'|'history'='people',hidden:Person[]=[],hiddenVersion=0,hideBusy=false,hiddenLimit=36,hideNotice='';
+ async function loadHidden(view:string,r:number){
+   const read=++hiddenVersion;if(view!=='hidden')return;
+   try{const rows=await call<Person[]>('hidden_people');if(read===hiddenVersion)hidden=rows}
+   catch(e){if(read===hiddenVersion)warn(e)}
+ }
+ $: loadHidden(section,revision);
+ async function setHidden(p:Person,value:boolean){
+   if(hideBusy)return;hideBusy=true;
+   try{await call('set_person_hidden',{id:p.id,hidden:value});
+    if(value){people=people.filter(row=>row.id!==p.id);selected=0}
+    else hidden=hidden.filter(row=>row.id!==p.id);
+    hideNotice=value?'Person dismissed. You can restore this group in Dismissed people.':'Person restored to Needs a name.';
+   }catch(e){warn(e)}finally{hideBusy=false}
+ }
  $: named=people.filter(p=>p.name);
  $: unknown=people.filter(p=>!p.name);
  $: current=people.find(p=>p.id===selected);
@@ -56,9 +72,20 @@
    modal='';
   }catch(e){formError=explain(e)}finally{busy=false}
  }
- onDestroy(()=>{version++;faceVersion++});
+ onDestroy(()=>{version++;faceVersion++;hiddenVersion++});
 </script>
-{#if current?.name&&reviewing}
+{#if section==='history'}
+ <AcceptedMatches {revision} {inspect} back={()=>section='people'}/>
+{:else if section==='hidden'}
+ <button class="back-link" on:click={()=>{section='people';hideNotice=''}}><Icon name="back" size={15}/>All people</button>
+ <header class="page-head"><div><h1>Dismissed people</h1><p>Restore a group to see it in Needs a name again.</p></div></header>
+ {#if hideNotice}<p role="status">{hideNotice}</p>{/if}
+ {#if hidden.length}<div class="review-grid">{#each hidden.slice(0,hiddenLimit) as p (p.id)}
+  <div class="unknown-card"><div class="unknown-main"><img src={media('face',p.faceId)} alt="Dismissed face" loading="lazy"/><span><strong>Unnamed person</strong><small>{countLabel(p.count,'photo')}</small></span></div>
+  <button class="text-btn" disabled={hideBusy} on:click={()=>setHidden(p,false)}>Restore person</button></div>
+ {/each}</div>{:else}<p>No dismissed people.</p>{/if}
+ {#if hidden.length>hiddenLimit}<button class="soft-btn" on:click={()=>hiddenLimit+=36}>Show more people</button>{/if}
+{:else if current?.name&&reviewing}
  {#key current.id}<FaceSuggestions person={current} {revision} {inspect} newFirst={reviewNewFirst} unseenCount={currentNew} back={()=>reviewing=false}/>{/key}
 {:else if current}
  <button class="back-link" on:click={()=>selected=0}><Icon name="back" size={15}/>All people</button>
@@ -70,7 +97,10 @@
  </details>
  <Gallery person={selected} {revision} {warn} {inspect}/>
 {:else}
- <header class="page-head"><div><h1>People</h1><p>{named.length} named {named.length===1?'person':'people'} <span class="middle-dot">·</span> {unknown.length} to review</p></div></header>
+ <header class="page-head people-head"><div><h1>People</h1><p>{named.length} named {named.length===1?'person':'people'} <span class="middle-dot">·</span> {unknown.length} to review</p></div>
+  <div class="button-row"><button class="soft-btn" on:click={()=>section='history'}>Recently accepted</button><button class="soft-btn" on:click={()=>{section='hidden';hideNotice=''}}>Dismissed people</button></div>
+ </header>
+ {#if hideNotice}<p role="status">{hideNotice}</p>{/if}
  {#if loading}<p class="loading">Loading people…</p>
  {:else if !people.length}<div class="empty-small"><span class="empty-icon"><Icon name="people" size={28}/></span><h2>No people found yet</h2><p>Faces found during a library scan will appear here for you to name.</p></div>{/if}
  {#if reviewPeople.length}
@@ -91,11 +121,12 @@
   <button class="person-card" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><strong>{p.name}</strong><small>{countLabel(p.count,'photo')}</small></button>
  {/each}</div>{/if}
  {#if unknown.length}<section class="review-section" class:divided={named.length>0}><div class="group-heading"><h2>Needs a name</h2><span class="pill">{unknown.length}</span></div><div class="review-grid">{#each unknown.slice(0,groupLimit) as p(p.id)}
-  <div class="unknown-card"><button class="unknown-main" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><span><strong>Unnamed person</strong><small>{countLabel(p.count,'photo')}</small></span></button><button class="text-btn" on:click={()=>edit(p,'name')}>Name group <Icon name="next" size={13}/></button></div>
+  <div class="unknown-card"><button class="unknown-main" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><span><strong>Unnamed person</strong><small>{countLabel(p.count,'photo')}</small></span></button><div class="group-actions"><button class="text-btn" on:click={()=>edit(p,'name')}>Name group <Icon name="next" size={13}/></button><button class="text-btn" disabled={hideBusy} on:click={()=>setHidden(p,true)}>Dismiss</button></div></div>
  {/each}</div></section>{/if}
  {#if Math.max(named.length,unknown.length)>groupLimit}<div class="more"><button class="soft-btn" on:click={()=>groupLimit+=36}>Show more people</button></div>{/if}
 {/if}
 <style>
+ .people-head{flex-wrap:wrap;gap:12px}.people-head .button-row,.group-actions{display:flex;flex-wrap:wrap;gap:8px 14px}
  .match-notice{padding:14px 18px;margin-bottom:24px;border:1px solid var(--line);border-radius:9px;background:var(--soft)}
  .notice-heading,.review-people button{display:inline-flex;align-items:center;text-align:left;color:var(--green);font:inherit}
  .notice-heading{gap:8px;border:0;background:transparent;padding:2px 0;font-size:15px}

@@ -2,6 +2,8 @@
  import {onDestroy} from 'svelte';
  import {call,countLabel,media,type Album,type Inspect,type Person,type Warn} from './api';
  import AlbumEditor from './AlbumEditor.svelte';
+ import Modal from './Modal.svelte';
+ import Transfer from './Transfer.svelte';
  import AlbumPhotoPicker from './AlbumPhotoPicker.svelte';
  import Gallery from './Gallery.svelte';
  import Icon from './Icon.svelte';
@@ -12,7 +14,7 @@
  export let inspect:Inspect;
  export let warn:Warn;
  let albums:Album[]=[],names:Person[]=[],selected=0,serial=0,peopleSerial=0,localRevision=0;
- let loaded=false,failed=false,filter='',modal:''|'new'|'edit'|'add'|'remove'='';
+ let loaded=false,failed=false,filter='',modal:''|'new'|'edit'|'add'|'remove'|'export'='';
  $: current=albums.find(album=>album.id===selected);
  $: filtered=albums.filter(album=>album.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()));
  $: ruleKey=current?.personIds.join(',')??'';
@@ -47,8 +49,8 @@
    modal='';showAll();void refresh();
  }
  function photosSaved(){modal='';localRevision++;void refresh()}
- function ruleLabel(ids:number[],labels:string[]){
-   if(ids.length===labels.length&&ids.length<=3)return new Intl.ListFormat('en-GB',{type:'disjunction'}).format(labels);
+ function ruleLabel(ids:number[],labels:string[],all=false){
+   if(ids.length===labels.length&&ids.length<=3)return new Intl.ListFormat('en-GB',{type:all?'conjunction':'disjunction'}).format(labels);
    return ids.length===1?'1 person':ids.length+' people';
  }
  onDestroy(()=>{serial++;peopleSerial++});
@@ -59,16 +61,18 @@
  <header class="page-head album-detail">
   <div><h1>{current.name}</h1><p data-album-count>{countLabel(current.count,'photo')}</p></div>
   <div class="button-row">
+   {#if current.count}<button class="soft-btn" on:click={()=>modal='export'}>Export album</button>{/if}
    <button class="soft-btn" on:click={()=>modal='edit'}><Icon name="edit" size={15}/>Edit album</button>
    <button class="primary-btn" on:click={()=>modal='add'}><Icon name="plus" size={16}/>Add photos</button>
   </div>
  </header>
  {#if current.personIds.length||current.count}
   <div class="album-detail-tools">
-   {#if current.personIds.length}<p><Icon name="people" size={16}/><span>Automatically adds photos of <strong>{ruleLabel(current.personIds,matchedNames)}</strong></span></p>{/if}
+   {#if current.personIds.length}<p><Icon name="people" size={16}/><span>Automatically adds photos of <strong>{ruleLabel(current.personIds,matchedNames,current.peopleMode==='all')}</strong>{current.peopleMode==='all'&&current.personIds.length>1?' together':''}</span></p>{/if}
    {#if current.count}<button class="text-btn" on:click={()=>modal='remove'}>Remove photos</button>{/if}
   </div>
  {/if}
+ {#if current.tags?.length||current.dateFrom||current.dateTo}<p class="album-criteria">{[current.dateFrom?'From '+current.dateFrom:'',current.dateTo?'To '+current.dateTo:'',...(current.tags??[])].filter(Boolean).join(' · ')}</p>{/if}
  <Gallery album={current.id} revision={revision+localRevision} {inspect} {warn} emptyTitle="No photos in this album yet" emptyText={current.personIds.length?'Matching photos will appear here as faces are recognised. You can also add photos yourself.':'Choose Add photos to select from your library, or Edit album to include people automatically.'}/>
 {:else}
  <header class="page-head album-index-head"><div><h1>Albums</h1>{#if loaded&&albums.length}<p>{countLabel(albums.length,'album')}</p>{/if}</div>
@@ -96,7 +100,9 @@
   {#if !filtered.length}<p class="loading">No matching albums.</p>{/if}
  {/if}
 {/if}
-{#if modal==='new'||(modal==='edit'&&current)}
+{#if modal==='export'&&current}
+ <Modal title="Export album" close={()=>modal=''}><div class="modal-body"><header class="modal-heading"><h2>Export album</h2><button class="circle-btn" aria-label="Close export" on:click={()=>modal=''}><Icon name="close"/></button></header><p>{current.name} · {countLabel(current.count,'photo')}</p><Transfer albumId={current.id}/></div></Modal>
+{:else if modal==='new'||(modal==='edit'&&current)}
  <AlbumEditor existing={modal==='edit'?current:undefined} close={()=>modal=''} saved={saveAlbum} deleted={deleteAlbum}/>
 {:else if (modal==='add'||modal==='remove')&&current}
  <AlbumPhotoPicker album={current} remove={modal==='remove'} revision={revision+localRevision} {inspect} close={()=>modal=''} saved={photosSaved}/>

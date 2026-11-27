@@ -1,14 +1,22 @@
 """Stillroom's private UTF-8 JSON-lines process entry point."""
 import argparse
+from contextlib import closing
 import json
 import sys
 import threading
+from pathlib import Path
+import storage
 
-from catalogue import Catalogue
+from catalogue import Catalogue, connect
+import people_review
 from changes import ChangeStream
 from watcher import SourceWatcher
 
 MUTATIONS = {
+    "ocr_configure": ("text_index",),
+    "phone_start": ("folders","phone"),
+    "set_photo_flag": ("timeline",), "correct_photo_dates": ("photos","albums"), "set_stack_pick": ("timeline",),
+    **{method:("people","match_notice") for method in people_review.WRITES},
     "import": ("folders",), "remove_root": ("photos","folders","people","tags","duplicates"),
     "pause": (), "resume": (), "rescan": (), "keep_both": ("duplicates",),
     "recycle": ("photos","folders","people","tags","duplicates"),
@@ -37,6 +45,7 @@ def main():
             print(json.dumps(value,ensure_ascii=False,separators=(",",":")),flush=True)
 
     stream = ChangeStream(write) if args.events else None
+    storage.apply_pending(Path(args.data_dir),startup=True)
     library = Catalogue(args.data_dir,args.models_dir,on_change=stream.mark if stream else None)
     watcher = SourceWatcher(library) if stream else None
     try:
@@ -49,8 +58,23 @@ def main():
                 if not isinstance(params,dict):
                     raise ValueError("Expected a parameter object.")
                 method = message["method"]
-                result = library.request(method,params)
-                if watcher and method in ("import","remove_root","rescan"):
+                if method=="apply_restore":
+                    if not (library.data/"restore-pending.json").is_file():
+                        raise ValueError("Prepare a verified restore first.")
+                    with closing(connect(library.database)) as check:
+                        storage.idle(library,check)
+                    storage.prepare_application(library.data)
+                    if watcher: watcher.close()
+                    library.close()
+                    if library.thread.is_alive(): raise RuntimeError("The scan is still closing. Reopen Stillroom to finish the restore.")
+                    storage.apply_pending(library.data)
+                    library=Catalogue(args.data_dir,args.models_dir,on_change=stream.mark if stream else None)
+                    watcher=SourceWatcher(library) if stream else None
+                    if stream: stream.mark("photos","people","albums","tags","duplicates","folders","match_notice")
+                    result={"ok":True}
+                else:
+                    result = library.request(method,params)
+                if watcher and method in ("import","phone_start","remove_root","rescan"):
                     watcher.refresh_sources()
                 if stream and method in MUTATIONS and (method != "mark_match_suggestions_seen" or result["marked"]):
                     stream.mark(*MUTATIONS[method])

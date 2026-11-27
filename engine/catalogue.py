@@ -10,8 +10,14 @@ import albums
 import faces
 import match_bulk
 import match_notice
+import storage
+import text_index
+import people_review
 import media
+import phone_transfer
+import video_media
 import tags
+import timeline
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -184,7 +190,12 @@ class Catalogue:
             match_notice.init_schema(db)
             db.executescript(albums.SCHEMA)
             tags.init_schema(db)
+            db.executescript(timeline.SCHEMA)
+            db.executescript(video_media.SCHEMA)
+            albums.init_rules(db)
             setup_search(db)
+            text_index.init(db)
+            self.text_index=text_index.TextIndex(self,db)
             previous = db.execute("SELECT value FROM settings WHERE key='semantic_version'").fetchone()
             if previous is None or previous[0] != tags.MODEL_VERSION:
                 count = db.execute("SELECT COUNT(*) FROM photos WHERE available=1").fetchone()[0]
@@ -205,6 +216,8 @@ class Catalogue:
         self.notify = on_change or (lambda *domains: None)
         self.bulk_plan = None
         self.match_batches = match_bulk.MatchBatches()
+        self.transfers = storage.Transfers(self)
+        self.phone = phone_transfer.Receiver(self)
         self.files_lock = threading.RLock()
         self.status_lock = threading.Lock()
         self.status_watch = sqlite3.connect(self.database,check_same_thread=False)
@@ -217,9 +230,11 @@ class Catalogue:
         self.thread.start()
 
     def close(self):
+        self.phone.stop()
         self.stop.set()
         self.wake.set()
         self.thread.join(timeout=8)
+        if not self.thread.is_alive(): self.text_index.close()
         with self.status_lock:
             self.status_watch.close()
 
@@ -281,15 +296,17 @@ class Catalogue:
             details.update({k: job[k] for k in ("phase","done","total","errors","message")})
             details["state"] = ("paused" if paused else "running") if pending else ("error" if job["state"] == "failed" else "idle")
         counts = [db.execute("SELECT COUNT(*) FROM ("+sql+")").fetchone()[0] for sql in (EXACT,SIMILAR)]
-        people = db.execute("SELECT COUNT(DISTINCT f.person_id) FROM faces f JOIN photos p ON p.id=f.photo_id WHERE p.available=1").fetchone()[0]
-        return {"total":db.execute("SELECT COUNT(*) FROM photos WHERE available=1").fetchone()[0],
+        people = db.execute("SELECT COUNT(DISTINCT f.person_id) FROM faces f JOIN photos p ON p.id=f.photo_id "
+                            "WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=f.person_id)").fetchone()[0]
+        return {"total":db.execute("SELECT COUNT(*) FROM photos p WHERE available=1 AND "+video_media.PRIMARY_ITEM).fetchone()[0],
                 "roots":roots,"job":details,"people":people,"exact":counts[0],"similar":counts[1]}
 
-    def photos(self, db, params):
+    def photo_source(self, db, params):
         parts = ["p.available=1"]
+        if params.get("album") is None:
+            parts.append(video_media.PRIMARY_ITEM)
         values = []
         if params.get("album") is not None:
-            db.execute("BEGIN")
             values.append(albums.require_album(db, params["album"]))
             parts.append("p.id IN (SELECT photo_id FROM album_members WHERE album_id=?)")
         if params.get("folder"):
@@ -311,17 +328,25 @@ class Catalogue:
                     (SELECT rowid FROM person_search WHERE person_search MATCH ?)
                     UNION SELECT pp.id FROM photo_tags t JOIN tag_scans s USING(content_hash)
                     JOIN photos pp ON pp.available=1 AND pp.hash=t.content_hash
-                    WHERE s.model_version=? AND instr(lower(t.name),lower(?))>0)""")
-                values.extend([literal,literal,tags.MODEL_VERSION,term])
+                    WHERE s.model_version=? AND instr(lower(t.name),lower(?))>0
+                    UNION SELECT pp.id FROM ocr_search o JOIN photos pp ON pp.hash=o.content_hash WHERE ocr_search MATCH ?)""")
+                values.extend([literal,literal,tags.MODEL_VERSION,term,literal])
                 continue
             escaped = term.replace("!","!!").replace("%","!%").replace("_","!_")
             text = "%"+escaped+"%"
             parts.append("""(p.path LIKE ? ESCAPE '!' OR p.captured LIKE ? ESCAPE '!' OR EXISTS
               (SELECT 1 FROM faces f JOIN people g ON g.id=f.person_id WHERE f.photo_id=p.id AND g.name LIKE ? ESCAPE '!')
               OR p.hash IN (SELECT t.content_hash FROM photo_tags t JOIN tag_scans s USING(content_hash)
-              WHERE s.model_version=? AND t.name LIKE ? ESCAPE '!'))""")
-            values.extend([text, text, text, tags.MODEL_VERSION, text])
-        source = " FROM photos p WHERE " + " AND ".join(parts)
+              WHERE s.model_version=? AND t.name LIKE ? ESCAPE '!')
+              OR p.hash IN (SELECT content_hash FROM ocr_search WHERE content LIKE ? ESCAPE '!'))""")
+            values.extend([text, text, text, tags.MODEL_VERSION, text, text])
+        if any(params.get(key) for key in ("personIds","tags","dateFrom","dateTo")):
+            albums.filter_rules(parts,values,params)
+        return " FROM photos p WHERE " + " AND ".join(parts), values
+
+    def photos(self, db, params):
+        db.execute("BEGIN")
+        source, values = self.photo_source(db,params)
         total = db.execute("SELECT COUNT(*)"+source, values).fetchone()[0]
         direction = "ASC" if params.get("order") == "oldest" else "DESC"
         rows = db.execute("SELECT p.*"+source+f" ORDER BY p.captured {direction},p.id {direction} LIMIT ? OFFSET ?",
@@ -345,15 +370,33 @@ class Catalogue:
         with contextlib.closing(connect(self.database)) as db:
             result = self.dispatch(db, method, params)
             db.commit()
-        if method in ("import","rescan","rescan_root","pause","resume"):
+        if method in ("import","phone_start","rescan","rescan_root","pause","resume"):
             self.wake.set()
         return result
 
     def dispatch(self, db, method, p):
+        if method=="ocr_configure": return self.text_index.configure(db,p)
+        if method=="ocr_status": return self.text_index.status(db)
+        if method=="storage_status": return self.transfers.status()
+        if method=="cancel_prepared_restore": return self.transfers.cancel_restore()
+        if method=="backup_info":
+            info=storage.read_manifest(storage.directory(p.get("backup")))
+            return {"photos":info["photos"],"originals":info["originals"]}
+        if method in ("library_backup","library_restore","album_export"):
+            return self.transfers.start({"library_backup":"backup","library_restore":"restore","album_export":"export"}[method],p)
         if method in ("albums","create_album","update_album","delete_album","album_add","album_remove"):
             return albums.dispatch(db,method,p)
         if method == "status": return self.status(db)
         if method == "photos": return self.photos(db,p)
+        if method == "timeline_index":
+            db.execute("BEGIN")
+            source, values = self.photo_source(db,p)
+            return timeline.index(db,p,source,values)
+        if method == "timeline_items":
+            db.execute("BEGIN")
+            return timeline.items(db,timeline.ids(p),photo_dict)
+        if method in ("set_photo_flag","correct_photo_dates","set_stack_pick"):
+            return timeline.edit(db,method,p)
         if method == "duplicates": return self.duplicates(db,p)
         if method == "tags": return tags.list_tags(db)
         if method == "bulk_exact_preview":
@@ -365,8 +408,29 @@ class Catalogue:
                 raise ValueError("Review a cleanup preview before recycling.")
             return self.bulk_plan.execute(self,db,p["token"],p.get("limit"))
         if method == "folders":
-            return [dict(r) for r in db.execute("SELECT folder path,COUNT(*) count FROM photos WHERE available=1 GROUP BY folder_key ORDER BY folder_key")]
+            return [dict(r) for r in db.execute("SELECT folder path,COUNT(*) count FROM photos p WHERE available=1 AND "+
+                         video_media.PRIMARY_ITEM+" GROUP BY folder_key ORDER BY folder_key")]
         if method == "import": return self.import_root(db,p)
+        if method == "phone_status": return self.phone.status()
+        if method == "phone_stop": return self.phone.stop()
+        if method == "phone_start":
+            with self.phone.lock:
+                if self.phone.server: raise ValueError("Stop the current transfer first.")
+                transfer = self.transfers.status()
+                if (transfer.get("operation") in ("backup","restore") and transfer["state"]=="running"
+                       or (self.data/"restore-pending.json").exists()):
+                    raise ValueError("Finish backing up or restoring before opening a phone transfer.")
+                self.import_root(db,{"mode":"index","path":p.get("path")})
+                folder = Path(p["path"]).resolve(strict=True)
+                rid = db.execute("SELECT id FROM roots WHERE path_key=? AND mode='index'",(media.key(folder),)).fetchone()[0]
+                return self.phone.start(folder,rid,os.getenv("STILLROOM_PHONE_LOOPBACK") and "127.0.0.1")
+        if method == "video_source":
+            with self.files_lock:
+                row = active_photo(db,p["id"])
+                if not db.execute("SELECT 1 FROM video_files WHERE photo_id=?",(row["id"],)).fetchone():
+                    raise ValueError("Choose an indexed video.")
+                path = checked_file(row)
+                return {"path":str(path),"mime":video_media.FORMATS[path.suffix.lower()],"bytes":row["bytes"]}
         if method == "remove_root":
             rid = int(p["id"])
             with self.files_lock:
@@ -397,10 +461,11 @@ class Catalogue:
             with self.files_lock:
                 row = active_photo(db,p["id"])
                 original = checked_file(row)
+                movie = video_media.detail(db,row["id"])
                 preview = self.data / "previews" / (str(row["id"])+".jpg")
-                if not preview.is_file():
+                if movie.get("videoId") != row["id"] and not preview.is_file():
                     media.atomic_jpeg(media.read_image(original,2400),preview,90)
-                return {**photo_dict(row),"tags":tags.for_photo(db,row["id"])}
+                return {**photo_dict(row),"tags":tags.for_photo(db,row["id"]),**movie}
         if method in ("keep_both","recycle"):
             with self.files_lock:
                 db.execute("BEGIN IMMEDIATE")
@@ -414,6 +479,8 @@ class Catalogue:
                     recycle_checked(db,selected,kept)
                 db.commit()
             return OK
+        if method in people_review.READS or method in people_review.WRITES:
+            return people_review.dispatch(db,self,method,p)
         if method == "people": return faces.people(db)
         if method == "person_faces": return faces.person_faces(db,int(p["id"]))
         if method == "match_suggestion_summary":

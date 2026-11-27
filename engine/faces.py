@@ -13,6 +13,7 @@ from PIL import Image
 
 from media import atomic_jpeg
 import face_matching
+import people_review
 from face_matching import MIN_SIMILARITY, find_suggestions, review_suggestion
 
 
@@ -40,6 +41,7 @@ def init_schema(db):
     )
     for statement in statements:
         db.execute(statement)
+    people_review.init_schema(db)
     face_matching.init_schema(db)
 
 
@@ -167,7 +169,7 @@ class FaceEngine:
                           "ORDER BY photo_id LIMIT 1", (content_hash,photo_id)).fetchone()
         if not peer:
             return False
-        rows = db.execute("SELECT id,person_id,embedding,x,y,w,h FROM faces WHERE photo_id=? ORDER BY id",
+        rows = db.execute("SELECT id,person_id,embedding,x,y,w,h FROM faces WHERE photo_id=? AND length(embedding)>0 ORDER BY id",
                           (peer[0],)).fetchall()
         if any(not (self.crop_dir / f"{row[0]}.jpg").is_file() for row in rows):
             return False
@@ -204,9 +206,12 @@ class FaceEngine:
         with self.lock:
             detections = self._detect(oriented_image)
         previous = list(db.execute(
-            "SELECT id, person_id, embedding, x, y, w, h FROM faces WHERE photo_id = ?",
+            "SELECT id, person_id, embedding, x, y, w, h FROM faces WHERE photo_id=? AND length(embedding)>0",
             (photo_id,),
         ))
+        manual = list(db.execute("SELECT person_id,x,y,w,h FROM faces WHERE photo_id=? AND length(embedding)=0",(photo_id,)))
+        detections = [(box,vector) for box,vector in detections
+                      if not any(_overlap(box,r[1:])>.35 for r in manual)]
         # Retain the exact face id and manual decisions if metadata/re-encoding
         # changed the file bytes but the same face still occupies the same area.
         retained = {}
@@ -222,7 +227,7 @@ class FaceEngine:
         if len(retained)<len(detections):
             named = self.named_profiles(db)
             unnamed = face_matching.unnamed_representatives(db,photo_id)
-        used_people = {row[1] for row in retained.values()}
+        used_people = {row[1] for row in retained.values()} | {r[0] for r in manual}
         for index, (box, vector) in enumerate(detections):
             if index in retained:
                 face_id = retained[index][0]
@@ -244,13 +249,13 @@ class FaceEngine:
                    (photo_id, content_hash))
 
 
-def people(db):
+def people(db, *, hidden=False):
     rows = db.execute("""
         SELECT p.id, p.name, min(f.id), count(DISTINCT f.photo_id) FROM people p
         JOIN faces f ON f.person_id=p.id JOIN photos ph ON ph.id=f.photo_id
-        WHERE ph.available=1 GROUP BY p.id
+        WHERE ph.available=1 AND EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)=? GROUP BY p.id
         ORDER BY count(DISTINCT f.photo_id) DESC, p.id
-    """)
+    """,(int(hidden),))
     return [dict(id=person_id, name=name, faceId=face_id, count=count)
             for person_id, name, face_id, count in rows]
 
@@ -274,6 +279,8 @@ def name_person(db, person_id, name, on_merge=None):
     current = db.execute("SELECT name FROM people WHERE id=?", (person_id,)).fetchone()
     if not current:
         raise ValueError("Person group no longer exists.")
+    if db.execute("SELECT 1 FROM hidden_people WHERE person_id=?",(person_id,)).fetchone():
+        raise ValueError("Restore this dismissed person before naming the group.")
     key = name.casefold()
     if name and _tidy_name(current[0]).casefold()!=key:
         # Merely re-saving a legacy name must not combine two distinct people
@@ -292,6 +299,8 @@ def name_person(db, person_id, name, on_merge=None):
 
 
 def merge_people(db, source_id, target_id, on_merge=None):
+    if db.execute("SELECT 1 FROM hidden_people WHERE person_id IN (?,?)",(source_id,target_id)).fetchone():
+        raise ValueError("Restore the dismissed group before merging people.")
     if source_id == target_id or db.execute(
         "SELECT count(*) FROM people WHERE id IN (?,?)", (source_id, target_id)
     ).fetchone()[0] != 2:
@@ -319,6 +328,6 @@ def split_face(db, face_id):
         db.execute("INSERT OR IGNORE INTO face_dismissals VALUES(?,?)",(found[0],face_id))
     db.execute("DELETE FROM face_examples WHERE face_id=?", (face_id,))
     db.execute("UPDATE faces SET person_id=? WHERE id=?", (person_id, face_id))
-    db.execute("DELETE FROM people WHERE id=? AND NOT EXISTS "
+    db.execute("DELETE FROM people WHERE id=? AND name='' AND NOT EXISTS "
                "(SELECT 1 FROM faces WHERE person_id=people.id)", (found[0],))
     return {"ok": True}

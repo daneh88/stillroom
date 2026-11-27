@@ -2,15 +2,18 @@
  import {onMount,tick} from 'svelte';
  import {listen,type UnlistenFn} from '@tauri-apps/api/event';
  import Tags from './Tags.svelte';
+ import Settings from './Settings.svelte';
+ let showSettings=false,textRevision=0;
+ import Timeline from './Timeline.svelte';
  import Albums from './Albums.svelte';
- import {call,explain,num,countLabel,type View,type Photo,type Library,type Root,type SuggestionSummary} from './api';
+ import {call,explain,num,countLabel,type View,type PhotoRef,type Library,type Root,type SuggestionSummary} from './api';
  import Icon from './Icon.svelte';import Gallery from './Gallery.svelte';import Import from './Import.svelte';import People from './People.svelte';import Folders from './Folders.svelte';import Duplicates from './Duplicates.svelte';import Lightbox from './Lightbox.svelte';import Modal from './Modal.svelte';
  const views:View[]=['timeline','albums','people','tags','folders','duplicates'];
  const title=(v:string)=>v.charAt(0).toUpperCase()+v.slice(1);
- let view:View='timeline',library:Library|undefined,error='',query='',selectedTag='',order:'newest'|'oldest'='newest',showImport=false,showLibrary=false,search:HTMLInputElement,preview=0,items:Photo[]=[],starting=true,jobBusy=false,refreshing=false,alive=true;
- const dataDomains=['photos','people','tags','folders','duplicates','albums'] as const;
+ let view:View='timeline',library:Library|undefined,error='',query='',selectedTag='',order:'newest'|'oldest'='newest',showImport=false,showLibrary=false,search:HTMLInputElement,preview=0,items:PhotoRef[]=[],starting=true,jobBusy=false,refreshing=false,alive=true;
+ const dataDomains=['photos','people','tags','folders','duplicates','albums','timeline'] as const;
  type Domain=typeof dataDomains[number];
- let revisions:Record<Domain,number>={photos:0,people:0,tags:0,folders:0,duplicates:0,albums:0};
+ let revisions:Record<Domain,number>={photos:0,people:0,tags:0,folders:0,duplicates:0,albums:0,timeline:0};
  const dirty=new Set<string>();
  let eventTimer:ReturnType<typeof setTimeout>|undefined;
  let suggestions:SuggestionSummary={totalNew:0,totalPending:0,people:[]};
@@ -32,6 +35,7 @@
   try{const next=await call<Library>('status');if(!alive)return;
    library=next;starting=false;
    for(const key of dataDomains)if(batch.has(key))revisions[key]++;
+   if(batch.has('text_index')){textRevision++;if(query)revisions.photos++}
    if(batch.has('people')||batch.has('photos')||batch.has('match_notice'))summaryDirty=true;
    // Face analysis emits progress for each chunk. Count once it settles.
    if(summaryDirty&&(!summaryLoaded||next.job.state!=='running'||batch.has('match_notice'))){
@@ -48,7 +52,7 @@
  function status(force=false){requestChange(force?dataDomains:[])}
  function openImport(){showLibrary=false;showImport=true}
  function imported(){showImport=false;query='';if(view!=='albums')go('timeline')}
- function inspect(id:number,photos:Photo[]=[]){preview=id;items=photos}
+ function inspect(id:number,photos:PhotoRef[]=[]){preview=id;items=photos}
  function fromHash(){const v=location.hash.slice(1) as View;view=views.includes(v)?v:'timeline'}
  function go(v:View){selectedTag='';if(v!==view||query){query='';view=v;location.hash=v}window.scrollTo(0,0)}
  function browseTag(tag:string){preview=0;go('tags');selectedTag=tag}
@@ -77,7 +81,8 @@
  <div class="nav-label">Library</div><nav aria-label="Library">{#each views as v}{#if v==='duplicates'}<hr/>{/if}<button data-nav={v} class:current={view===v} aria-current={view===v?'page':undefined} aria-label={v==='people'&&suggestions.totalNew?'People, '+countLabel(suggestions.totalNew,'new suggestion'):title(v)} title={v==='people'&&suggestions.totalNew?countLabel(suggestions.totalNew,'new suggestion'):title(v)} on:click={()=>go(v)}><Icon name={v}/><span>{title(v)}</span>{#if v==='people'&&suggestions.totalNew}<small class="match-badge" data-match-badge>{num(suggestions.totalNew)}</small>{/if}</button>{/each}</nav>
  <button class="library-button" on:click={libraryPanel} title="Library activity and sources"><span class="disk-icon"><Icon name="drive"/></span><span><strong>Local library</strong><small>{running?'Scanning library…':paused?'Scan paused':library?countLabel(library.total,'photo'):'Connecting…'}</small></span></button></aside>
  <div class="workspace"><header class="utility"><label class="search-box"><Icon name="search" size={16}/><input bind:this={search} bind:value={query} on:input={(e)=>{query=e.currentTarget.value;searchTyping()}} aria-label="Search your library" placeholder="Search your library" type="search"/><kbd>Ctrl K</kbd></label>
- <button class="primary-btn" data-import="open" on:click={openImport}><Icon name="plus" size={15}/>Import photos</button></header>
+   <button class="circle-btn settings-launch" aria-label="Settings" title="Settings" on:click={()=>showSettings=true}><Icon name="settings"/></button>
+   <button class="primary-btn" data-import="open" on:click={openImport}><Icon name="plus" size={15}/>Import photos</button></header>
  {#if error}<div class="error-bar" role="alert"><Icon name="warning" size={17}/><span>{error}</span><button on:click={()=>{error='';status(true)}}>Retry</button><button class="bare" aria-label="Dismiss error" on:click={()=>error=''}><Icon name="close" size={15}/></button></div>{/if}
  {#if job&&(running||paused||job.state==='error'||job.errors>0)}<div class="job-bar" aria-live="polite"><span class="status-dot" class:paused></span><strong>{paused?'Scan paused':job.state==='error'?'Scan interrupted':running?job.phase:'Scan complete'}</strong><span>{job.total>0?num(job.done)+' / '+num(job.total):''}</span>{#if job.errors>0}<span>{countLabel(job.errors,'issue')}</span>{/if}<button on:click={libraryPanel}>View activity <Icon name="next" size={13}/></button></div>{/if}
  <main class="page" id="content" aria-label={title(view)}>
@@ -88,8 +93,8 @@
   {#if !library.total&&!sourceCount&&!query}
    <section class="welcome"><div class="welcome-copy"><h2>Bring your photos<br/>into Stillroom.</h2><p>Choose a folder on your PC to start your timeline. Keep your files where they are, or organise copies by date.</p><button class="primary-btn" on:click={openImport}><Icon name="folders" size={16}/>Choose a folder</button></div>
    <div class="prints" aria-hidden="true"><div class="print back"><img src="/welcome/fern.webp" alt=""/></div><div class="print middle"><img src="/welcome/sailing.webp" alt=""/></div><div class="print front"><img src="/welcome/coast.webp" alt=""/></div></div></section>
-  {:else}<Gallery {query} {order} revision={revisions.photos+(query?revisions.tags+revisions.people:0)} {inspect} {warn} emptyTitle={query?'No matching photos':running?'Indexing your photos':'No photos found'} emptyText={query?'Try a filename, folder path, tag or person’s name.':running?'Photos appear as the scan progresses.':'Add a folder containing supported images, or rescan your sources.'}/>{/if}
- {:else if view==='albums'}<Albums revision={revisions.albums+revisions.people+revisions.photos} peopleRevision={revisions.people} {inspect} {warn}/>
+  {:else}<Timeline {query} {order} revision={revisions.photos+revisions.tags+revisions.people+revisions.timeline} {inspect} {warn} emptyTitle={query?'No matching photos':running?'Indexing your photos':'No photos found'} emptyText={query?'Try a filename, folder path, tag or person’s name.':running?'Photos appear as the scan progresses.':'Add a folder containing supported images, or rescan your sources.'}/>{/if}
+ {:else if view==='albums'}<Albums revision={revisions.albums+revisions.people+revisions.photos+revisions.tags} peopleRevision={revisions.people} {inspect} {warn}/>
  {:else if view==='people'}<People revision={revisions.people+revisions.photos} {suggestions} {inspect} {warn}/>
  {:else if view==='tags'}<Tags bind:selected={selectedTag} revision={revisions.tags+revisions.photos} {inspect} {warn}/>
  {:else if view==='folders'}<Folders revision={revisions.folders+revisions.photos} roots={library.roots} {inspect} {warn} add={openImport}/>
@@ -97,7 +102,8 @@
  </main></div>
 </div>
 {#if showImport}<Import close={()=>showImport=false} complete={imported}/>{/if}
-{#if preview}<Lightbox id={preview} {items} revision={revisions.photos+revisions.tags} {browseTag} close={()=>preview=0}/>{/if}
+{#if showSettings}<Settings revision={textRevision} close={()=>showSettings=false} restored={()=>{showSettings=false;go('timeline');status(true)}}/>{/if}
+{#if preview}<Lightbox id={preview} {items} revision={revisions.photos+revisions.tags+revisions.people} {browseTag} close={()=>preview=0}/>{/if}
 {#if showLibrary}
  <Modal title="Library activity" close={()=>showLibrary=false}><div class="modal-body"><header class="modal-heading"><h2>Library activity</h2><button class="circle-btn" aria-label="Close" on:click={()=>showLibrary=false}><Icon name="close" size={17}/></button></header>
  {#if library&&job}<div class="activity-state"><span class="disk-icon"><Icon name="drive"/></span><div><strong>{paused?'Scan paused':running?job.phase:job.state==='error'?'Scan interrupted':'Library ready'}</strong><small>{countLabel(library.total,'photo')} in your catalogue</small></div></div>

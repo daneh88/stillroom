@@ -29,6 +29,8 @@ Exact bulk recycling takes a preview token, processes a frozen list in batches a
 
 ## Verification record
 
+Stillroom 1.5 includes dismissed people, reversible face decisions, smart albums, local backup and restore, movies and Live Photos, and opt-in phone transfer. The timeline supports continuous scrolling, layout and date controls, favourites, archive, stacks and date correction. Albums export to folders or ZIP files. Settings includes Windows OCR and appearance controls. [1.5 Windows verification](VERIFICATION-1.5.md)
+
 The 1.0 Windows installer passed the original desktop scenarios, including import, face correction, duplicate review, restart, the native folder picker and Explorer selection. [1.0 release verification](VERIFICATION.md)
 
 On 27 November 2026 the 1.1 production frontend passed type checks and built with zero Svelte warnings. A Chrome client connected to the real isolated worker exercised suggested and typed identity assignment, tag filtering and search, filesystem notifications, frozen bulk previews and changes arriving during an in-flight request. A 14-file clean-up recycled 13 verified copies and skipped a file whose contents changed after preview. The measured idle window made zero catalogue calls over five seconds. The 1.1 release record tracks packaged Windows checks and their limits. [1.1 release verification](VERIFICATION-1.1.md)

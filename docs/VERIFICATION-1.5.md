@@ -1,0 +1,38 @@
+# Stillroom 1.5 for Windows
+
+## Installed release
+
+On 27 November 2026, the Windows x64 installer upgraded a working 1.4 library. A verified SQLite backup was taken before the upgrade. After reopening through the installed application, all rows in 16 existing catalogue tables matched the backup, including face assignments, album choices, duplicate decisions and seen suggestions. Database integrity and foreign-key checks passed. The upgrade left no scan jobs queued.
+
+The installed application passed 42 desktop check groups in disposable libraries. These comprised 28 library and people checks, six timeline checks, five settings and storage checks, and three video and phone checks. The engine passed 50 tests and 16 subtests. The Rust host passed both tests. Svelte reported zero errors and warnings. All 211 installed engine and model files matched their build hashes, and the installed host matched the release build with its NSIS bundle marker.
+
+The installer is 97,341,296 bytes. Its SHA-256 is `5a42522981322ab5ad8159ad5fd9bfe3aeec66fe879ee223d1e95c68d575a810`.
+
+## People
+
+The release scenarios use disposable portraits. Dismissing a group removes it from **Needs a name** and from candidates for named people. **Dismissed people** restores it. The original photos remain visible. A separate test accepts 106 faces, corrects one to another person in the photo viewer and undoes the remaining batch. History records decisions made with version 1.5. Earlier versions did not store the information needed to reconstruct the original assignments. A manually placed face tag works in albums without fabricating a recognition measurement.
+
+## Timeline and appearance
+
+A synthetic catalogue with 1,400 photos exercises windowed scrolling, all three grid sizes, day headings and continuous layout. Tests jump to an older year, scroll from that position and import a photo predating the collection while the app is open. They also cover favourites, archive, smart rules, stacks and date changes that survive a rescan. The dark appearance is verified after restarting the app. [Dark timeline](screenshots/timeline-dark-1.5.png)
+
+## Backup, export and search
+
+The Windows WebView2 suite creates an image containing a printed football fixture, enables text indexing and finds it through the search field. It creates a date-based album and compares its ZIP export with the original file bytes. It backs up the library with originals, cancels a prepared restore, then restores on a fresh profile. The recovered album rule, text index, thumbnail, relocated original and restart are checked. Additional engine tests exercise disconnected destinations and interrupted restores.
+
+## Video and phone import
+
+A generated H.264 MP4 plays and seeks. A short Apple-marked H.264 MOV plays from its paired still and the viewer returns to the still when playback ends. A mobile-sized browser uploads actual files through a temporary pairing session. The library updates while open and the receiver closes on request. The phone test uses the loopback interface. Playback of other encodings, including HEVC, depends on the Windows and WebView2 codecs. A physical handset and home router were outside the test setup.
+
+## Repeat the desktop checks
+
+Run these in the source directory with the Python environment used by the build. Each command creates a disposable library.
+
+```powershell
+$exe = "$env:LOCALAPPDATA\Programs\Stillroom\stillroom.exe"
+$python = ".build/venv/Scripts/python.exe"
+node scripts/smoke-desktop.cjs $exe .build/check-desktop $python
+node scripts/smoke-timeline.cjs $exe .build/check-timeline $python
+node scripts/smoke-library-tools.cjs $exe .build/check-library $python
+node scripts/smoke-media.cjs $exe .build/check-media
+```

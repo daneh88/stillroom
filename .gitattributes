@@ -3,6 +3,8 @@
 *.npy binary
 *.png binary
 *.jpg binary
+*.mov binary
+*.mp4 binary
 *.webp binary
 *.ico binary
 *.ttf binary

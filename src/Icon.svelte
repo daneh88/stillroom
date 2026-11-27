@@ -2,6 +2,7 @@
   export let name:string;
   export let size=18;
   const paths:Record<string,string>={
+    settings:'M4 6h6m4 0h6M4 12h11m4 0h1M4 18h3m4 0h9 M14 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M19 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M11 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
     albums:'M6 3.5h12a2 2 0 0 1 2 2v15H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z M4.5 17h15 M8 4v13 M11 10.5l2-2 2 2 1-1 1 1',
     tags:'M3 4h8l9 9a2 2 0 0 1 0 2.8L15.8 20a2 2 0 0 1-2.8 0l-10-10z M8.4 7.7a.7.7 0 1 1-1.4 0 .7.7 0 0 1 1.4 0z',
     timeline:'M3 5h18v14H3z M3 11h18 M10 5v6 M15 11v8', people:'M15 20v-1a5 5 0 0 0-10 0v1 M17 5a3.2 3.2 0 0 1 0 6 M18 14a5 5 0 0 1 3 4.5 M12.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',

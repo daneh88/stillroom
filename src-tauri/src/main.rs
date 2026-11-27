@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod movie;
 use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
@@ -14,11 +15,20 @@ use tauri_plugin_dialog::DialogExt;
 const METHODS: &[&str] = &[
     "status",
     "import",
+    "phone_start",
+    "phone_status",
+    "phone_stop",
+    "video_source",
     "remove_root",
     "rescan",
     "pause",
     "resume",
     "photos",
+    "timeline_index",
+    "timeline_items",
+    "set_photo_flag",
+    "correct_photo_dates",
+    "set_stack_pick",
     "photo",
     "folders",
     "albums",
@@ -27,6 +37,15 @@ const METHODS: &[&str] = &[
     "delete_album",
     "album_add",
     "album_remove",
+    "library_backup",
+    "library_restore",
+    "apply_restore",
+    "cancel_prepared_restore",
+    "backup_info",
+    "album_export",
+    "storage_status",
+    "ocr_status",
+    "ocr_configure",
     "duplicates",
     "keep_both",
     "recycle",
@@ -35,6 +54,14 @@ const METHODS: &[&str] = &[
     "tags",
     "people",
     "person_faces",
+    "hidden_people",
+    "set_person_hidden",
+    "recently_accepted",
+    "accepted_batch_items",
+    "undo_face_acceptance",
+    "photo_people",
+    "correct_photo_face",
+    "add_manual_face",
     "face_suggestions",
     "review_face_suggestion",
     "match_suggestion_summary",
@@ -212,6 +239,7 @@ fn media_path(raw: &str) -> Option<(&'static str, u64)> {
         "thumb" => "thumbs",
         "preview" => "previews",
         "face" => "faces",
+        "video" => "video",
         _ => return None,
     };
     if number.len() > 19 || number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
@@ -277,6 +305,10 @@ fn main() {
                 .map(|s| s.inner().clone());
             let parsed = media_path(request.uri().path());
             tauri::async_runtime::spawn_blocking(move || {
+                if let (Some(backend), Some(("video", id))) = (state.as_ref(), parsed) {
+                    responder.respond(movie::respond(backend,id,&request));
+                    return;
+                }
                 let bytes = state.and_then(|s| {
                     parsed.and_then(|(dir, id)| {
                         fs::read(s.data.join(dir).join(format!("{id}.jpg"))).ok()

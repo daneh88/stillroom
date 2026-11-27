@@ -1,5 +1,6 @@
 """Saved reference faces, import matching and local suggestions for a named person."""
 import numpy as np
+import people_review
 
 
 MIN_SIMILARITY = 0.52
@@ -40,7 +41,7 @@ def init_schema(db):
 
 
 def mark_group(db, person_id):
-    db.execute("INSERT OR IGNORE INTO face_examples SELECT id,'group' FROM faces WHERE person_id=?", (person_id,))
+    db.execute("INSERT OR IGNORE INTO face_examples SELECT id,'group' FROM faces WHERE person_id=? AND length(embedding)>0", (person_id,))
 
 
 def copy_assignment(db, digest, face, used_people):
@@ -110,8 +111,8 @@ def unnamed_representatives(db, photo_id):
     # clustering behaviour until the owner names or merges the group.
     rows = db.execute("""
         SELECT p.id,
-            (SELECT embedding FROM faces WHERE person_id=p.id AND photo_id<>? ORDER BY id ASC LIMIT 1),
-            (SELECT embedding FROM faces WHERE person_id=p.id AND photo_id<>? ORDER BY id DESC LIMIT 1)
+            (SELECT embedding FROM faces WHERE person_id=p.id AND photo_id<>? AND length(embedding)>0 ORDER BY id ASC LIMIT 1),
+            (SELECT embedding FROM faces WHERE person_id=p.id AND photo_id<>? AND length(embedding)>0 ORDER BY id DESC LIMIT 1)
         FROM people p WHERE p.name=''
     """, (photo_id, photo_id))
     ids, vectors = [], []
@@ -158,7 +159,8 @@ def _rank(db, person_id, face_id=None, *, include_embedding=False):
         JOIN faces f ON f.id=d.face_id WHERE d.person_id=?""",(person_id,))}
     sql = """SELECT f.id,f.photo_id,f.person_id,ph.name,ph.captured,f.embedding
         FROM faces f JOIN photos ph ON ph.id=f.photo_id JOIN people p ON p.id=f.person_id
-        WHERE p.name='' AND ph.available=1 AND NOT EXISTS(
+        WHERE p.name='' AND ph.available=1 AND length(f.embedding)>0
+        AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id) AND NOT EXISTS(
             SELECT 1 FROM faces sibling WHERE sibling.photo_id=f.photo_id AND sibling.person_id=?)"""
     params = (person_id,)
     if face_id is not None:
@@ -208,6 +210,9 @@ def find_suggestions(db, person_id, limit=16, *, new_first=False, retain_face_id
 
 def confirm_faces(db, person_id, assignments):
     """Apply validated (face, source group) pairs together in the caller's transaction."""
+    if not assignments:
+        return
+    batch = people_review.record_acceptance(db, person_id, assignments)
     db.executemany("UPDATE faces SET person_id=? WHERE id=?",
                    ((person_id, face_id) for face_id, _ in assignments))
     db.executemany("INSERT OR REPLACE INTO face_examples VALUES(?,'confirmed')",
@@ -215,6 +220,7 @@ def confirm_faces(db, person_id, assignments):
     sources = {source for _, source in assignments}
     db.executemany("DELETE FROM people WHERE id=? AND name='' AND NOT EXISTS "
                    "(SELECT 1 FROM faces WHERE person_id=?)", ((source, source) for source in sources))
+    db.execute("UPDATE accepted_faces SET state='active' WHERE batch_id=?",(batch,))
 
 
 def review_suggestion(db, person_id, face_id, source_person_id, decision):

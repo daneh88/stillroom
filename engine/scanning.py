@@ -7,6 +7,7 @@ from pathlib import Path
 import faces
 import media
 import tags
+import video_media
 from catalogue import active_photo, checked_file, connect
 
 
@@ -119,9 +120,13 @@ def refresh_similarity(db, pid, digest, phash, colour, width, height, changed):
 
 def index_image(app, db, path, digest, metadata):
     size, mtime = media.signature(path)
-    width,height,captured,fmt,thumbnail,phash,colour = metadata
+    width,height,captured,fmt,thumbnail,phash,colour,duration,content_id = metadata
     path_key = media.key(path)
-    existing = db.execute("SELECT id,hash,available FROM photos WHERE path_key=?", (path_key,)).fetchone()
+    existing = db.execute("""SELECT p.id,p.hash,p.available,o.captured AS corrected FROM photos p
+        LEFT JOIN capture_overrides o ON o.photo_id=p.id AND o.content_hash=?
+        WHERE p.path_key=?""", (digest,path_key)).fetchone()
+    if existing and existing["corrected"]:
+        captured = existing["corrected"]
     db.execute("""INSERT INTO photos(path,path_key,folder,folder_key,name,captured,width,height,bytes,mtime,format,hash,phash,colour)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(path_key) DO UPDATE SET
       path=excluded.path,folder=excluded.folder,folder_key=excluded.folder_key,name=excluded.name,captured=excluded.captured,
@@ -130,7 +135,8 @@ def index_image(app, db, path, digest, metadata):
       (str(path),path_key,str(path.parent),media.key(path.parent),path.name,captured,width,height,size,mtime,fmt,digest,phash,colour))
     pid = db.execute("SELECT id FROM photos WHERE path_key=?", (path_key,)).fetchone()[0]
     changed = existing is not None and existing["hash"] != digest
-    if not existing or changed or not existing["available"]:
+    video_media.store(db,pid,duration is not None,duration,content_id)
+    if phash and (not existing or changed or not existing["available"]):
         refresh_similarity(db,pid,digest,phash,colour,width,height,changed)
     if changed:
         (app.data / "previews" / f"{pid}.jpg").unlink(missing_ok=True)
@@ -191,11 +197,13 @@ def index_input(app, db, task, root, jid, prepared=None):
 
 ANALYSIS_PENDING = """FROM photos p LEFT JOIN face_scans fs ON fs.photo_id=p.id
  LEFT JOIN tag_scans ts ON ts.content_hash=p.hash
- WHERE p.available=1 AND EXISTS(SELECT 1 FROM members m WHERE m.photo_id=p.id AND m.root_id=?)
+ WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM video_files v WHERE v.photo_id=p.id)
+ AND EXISTS(SELECT 1 FROM members m WHERE m.photo_id=p.id AND m.root_id=?)
  AND (fs.content_hash IS NULL OR fs.content_hash<>p.hash OR ts.model_version IS NULL OR ts.model_version<>?)
  AND p.id>?"""
 TAG_PENDING = """FROM photos p LEFT JOIN tag_scans ts ON ts.content_hash=p.hash
- WHERE p.available=1 AND (ts.model_version IS NULL OR ts.model_version<>?) AND p.id>?"""
+ WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM video_files v WHERE v.photo_id=p.id)
+ AND (ts.model_version IS NULL OR ts.model_version<>?) AND p.id>?"""
 
 
 def prepare_source(path):
@@ -248,16 +256,13 @@ def index_files(app, db, jid, root):
             path = Path(record["path"])
             if not path.is_file() or media.reparse(path):
                 db.execute("UPDATE photos SET available=0 WHERE id=?", (record["id"],))
+        video_media.pair_source(db,root["id"])
         total = db.execute("SELECT COUNT(*) "+ANALYSIS_PENDING,(root["id"],tags.MODEL_VERSION,0)).fetchone()[0]
         db.execute("UPDATE jobs SET phase='Analysing photos',done=0,total=?,face_cursor=0 WHERE id=?", (total,jid))
     app.notify("status","photos","folders","duplicates")
 
 
 def recognise(app, db, jid, root_id, cursor):
-    if app.engine is None:
-        app.engine = faces.FaceEngine(app.models,app.data)
-    if app.tagger is None:
-        app.tagger = tags.TagEngine(app.models)
     # Freeze one row for every scheduled photo, including duplicate hashes. A
     # cache hit advances its own progress item and a crash resumes at face_cursor.
     # Migration work has no source root and may ONLY add visual tags.
@@ -269,6 +274,12 @@ def recognise(app, db, jid, root_id, cursor):
             db.execute("INSERT INTO analysis_batches VALUES(?)",(jid,))
             db.execute("""UPDATE jobs SET total=done+(SELECT COUNT(*) FROM analysis_tasks WHERE job_id=?)
                           WHERE id=?""",(jid,jid))
+    if not db.execute("SELECT 1 FROM analysis_tasks WHERE job_id=? AND photo_id>? LIMIT 1",(jid,cursor)).fetchone():
+        return
+    if app.engine is None:
+        app.engine = faces.FaceEngine(app.models,app.data)
+    if app.tagger is None:
+        app.tagger = tags.TagEngine(app.models)
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix="stillroom-tags") as pool:
         while True:
             rows = db.execute("SELECT photo_id FROM analysis_tasks WHERE job_id=? AND photo_id>? ORDER BY photo_id LIMIT 40",
@@ -333,12 +344,14 @@ def run_scanner(app):
         while not app.stop.is_set():
             job = db.execute("SELECT * FROM jobs WHERE state IN ('queued','active') ORDER BY id LIMIT 1").fetchone()
             if not job:
+                if app.text_index.step(db): continue
                 app.wake.wait(1.0)
                 app.wake.clear()
                 continue
             try:
                 checkpoint(app,db)
                 run_job(app,db,job)
+                app.text_index.pending.set()
             except Stopping:
                 return
             except Exception as error:

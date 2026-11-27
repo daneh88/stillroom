@@ -12,9 +12,10 @@ import numpy as np
 from blake3 import blake3
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
+import video_media
 
 register_heif_opener()
-EXTENSIONS = {".jpg", ".jpeg", ".jpe", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".heic", ".heif"}
+EXTENSIONS = {".jpg", ".jpeg", ".jpe", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".heic", ".heif"} | set(video_media.FORMATS)
 
 
 def key(path):
@@ -110,12 +111,15 @@ def read_image(path, size):
 
 
 def inspect_photo(path, fallback):
+    if path.suffix.lower() in video_media.FORMATS:
+        return video_media.inspect_movie(path,fallback)
     with Image.open(path) as source:
         width, height = source.size
         if source.getexif().get(274) in (5, 6, 7, 8):
             width, height = height, width
         captured = capture_date(source, fallback)
         fmt = source.format or path.suffix[1:].upper()
+        content_id = video_media.still_identifier(source)
         preview = rgb_image(source, 560)
     tiny = preview.resize((32, 32), Image.Resampling.LANCZOS)
     pixels = np.array(tiny.convert("L"), np.float32)
@@ -123,7 +127,7 @@ def inspect_photo(path, fallback):
     threshold = np.median(dct[1:])
     phash = int.from_bytes(np.packbits(dct > threshold).tobytes(), "big")
     colour = tiny.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
-    return (width, height, captured, fmt, preview, f"{phash:016x}", bytes(colour))
+    return (width, height, captured, fmt, preview, f"{phash:016x}", bytes(colour), None, content_id)
 
 
 def atomic_jpeg(image, target, quality):

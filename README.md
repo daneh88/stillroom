@@ -1,6 +1,6 @@
-# Stillroom 1.4
+# Stillroom 1.5
 
-Stillroom is an offline photo library for Windows x64. Browse photos by date, person, physical folder or visual tag. Review exact copies in bulk and compare similar images side by side. The photo files, catalogue, face recognition and automatic tagging stay on your PC.
+Stillroom is a local photo and video library for Windows x64. Browse by date, person, folder or visual tag. Face recognition, text recognition and tagging run on your PC.
 
 ## Start your library
 
@@ -11,9 +11,12 @@ Open **Stillroom** from the Start menu after running the Windows installer. Sele
 
 Open **Local library** at the foot of the sidebar for progress, errors, source removal, pause, resume and **Rescan folders**. Use a rescan after an offline edit, after reconnecting a drive, or to import newly added files from a dated-copy source. A dated-copy destination receives automatic change notifications only when you also add it as an **Index in place** source. Removing a library source keeps its files on disk.
 
+For a phone import, open **Import photos → From phone** and choose a receiving folder. Open the address on a phone on the same trusted home network, enter the eight-digit pairing code and choose the files to send. This is a local HTTP transfer. The session lasts 30 minutes and **Stop transfer** closes it earlier. The receiving folder is indexed automatically.
+
 ## Find photos
 
-- **Timeline** groups photos by capture date. Select one for a larger preview, its date, dimensions, file size and path. **Show in Explorer** selects the original file. Press **Ctrl K** to search filenames, paths, dates, named people or automatic tags.
+- **Timeline** scrolls continuously through the library. Under **Layout**, choose small, medium or large tiles, a continuous grid or day headings, and optional stacks of similar shots. Use the date slider or month list to jump across years. Open a stack to choose its top pick. The star saves a favourite. **Select** lets you archive, unarchive or change the catalogue date for multiple items. The collection menu opens Favourites and Archive.
+- **Search** with **Ctrl K** for filenames, paths, dates, named people or automatic tags. Under **Settings → Text inside photos**, enable local text indexing to search words on screenshots, signs and documents. Windows supplies the OCR language. The first pass runs in the background after import and previously checked content is reused.
 - **People** shows named groups and faces that need review. Choose **Name group**, type part of an existing name and select the matching person. Saving the same name with different capitalisation or surrounding spaces also assigns the group to that person. For older libraries with several people who share a name, select the intended suggestion explicitly. Open a person to edit their name, merge groups, or use **Review face matches** and **Separate** to correct an assignment.
 - **Tags** lists locally recognised subjects. Select a tag to see matching photos, or choose a tag from the photo preview. Examples include *Beach*, *Football* and *Dogs*. *Holiday* is marked as a suggestion because travel context is inferred. Some photos receive no tag.
 - **Folders** shows physical directories and filenames. Choose a folder to inspect its contents. The library updates open views when a scan or an edit changes their contents.
@@ -28,13 +31,19 @@ To accept a person's suggestions together, choose **Accept all** and check the n
 
 Stillroom uses faces already grouped under a name as starting examples when upgrading an older library. Confirming photos from different ages and appearances gives the matcher more examples for that person. Albums following the person update when you confirm a match.
 
+Use **Dismiss** on an unnamed group to remove it from **Needs a name** and future suggestions for named people. **Dismissed people** lets you bring it back. The pictures stay in your timeline. A separately detected group for the same stranger may need its own dismissal.
+
+Open **People → Recently accepted** to inspect new single or bulk decisions and undo one face or a whole batch. Later corrections are preserved. History starts with decisions made in version 1.5. Open a photo to correct a detected face directly or place a tag on a missed face. A manually placed tag adds the person to the photo and their albums.
+
 ## Make an album
 
-Open **Albums** and create an album. Give it a name and, if you want automatic additions, choose one or more people. A photo joins the album when Stillroom recognises **any** selected person. The rule applies to the existing library and to future imports as face recognition finishes.
+Open **Albums** and create an album. Choose **Any selected person** or **Everyone together**, optional date boundaries and one or more visual tags. The date and tag rules also work on their own. All selected tags must be present. The rule applies to the existing library and future imports. You can also save a rule from **Timeline → Filters**.
 
 Use **Add photos** inside an album to select pictures by hand. You can also open a photo anywhere in the library and choose **Add to album**. Manual choices and people rules work together. A photo appears once in each album even if it qualifies in several ways.
 
 You can rename an album or change its people later. A manually added photo stays when you change a people rule. Removing a photo from the album hides it from that album until you add it back. Deleting an album removes its organisation and preserves all the photos on disk.
+
+**Export album** copies the originals to a new ordinary folder or ZIP. A paired Live Photo includes its motion file. Exports can be opened without Stillroom.
 
 ## Review duplicates
 
@@ -44,8 +53,10 @@ For bulk clean-up, open **Exact copies → Review all exact copies**. The previe
 
 ## Storage and formats
 
-- **Catalogue.** On a standard installation, `%LOCALAPPDATA%\studio.stillroom.photos` holds `catalogue.sqlite3`, thumbnails, previews and face crops. SQLite holds names, embeddings, tags, review decisions and scan work. Close Stillroom and back up this directory to preserve its catalogue and your annotations. Back up your original photo folders separately.
+- **Backup and restore.** Choose **Settings → Back up**, choose a destination such as an external drive, and decide whether to include originals. Each backup is verified before publication. For a new PC, include originals, then use **Restore → Inspect backup → Restore originals to a new folder** on the new machine. With a catalogue-only backup, reconnect your original folders at the same paths. Restoring keeps the previous catalogue in the application's backups directory.
+- **Appearance.** Settings offers **Light**, **Dark** and **Follow Windows**. The preference is retained when you reopen the app.
 - **Images.** JPEG, PNG, WebP, TIFF, BMP, GIF and HEIC/HEIF still images are supported. Multi-frame files use the first frame. The orientation-corrected preview is up to 2,400 px.
+- **Movies.** MP4, MOV, M4V and WebM files appear on the timeline and play with the codecs available to Windows and WebView2. Supported Apple motion companions play from the still photo. Use **Rescan folders** to discover movies in folders first indexed in older versions. Face and subject recognition operate on still images.
 - **Analysis.** YuNet detects faces, SFace compares them and TinyCLIP supplies visual tags. The models run locally on the CPU. Face matches and subject predictions can be mistaken. BLAKE3 identifies exact contents. Perceptual hashes, colour and aspect ratio help identify similar images. Heavy crops and edits can escape matching.
 
 ## Build from source on Windows
@@ -58,11 +69,12 @@ Run this command in PowerShell from the project directory.
 .\scripts\build-windows.ps1
 ```
 
-The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.4.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
 
 ## Project files
 
 - [Project and implementation record](docs/PROJECT.md)
+- [1.5 Windows verification](docs/VERIFICATION-1.5.md)
 - [1.4 suggested matches and verification](docs/VERIFICATION-1.4.md)
 - [1.3 face matching and verification](docs/VERIFICATION-1.3.md)
 - [1.2 release verification](docs/VERIFICATION-1.2.md)

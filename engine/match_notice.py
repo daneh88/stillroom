@@ -27,7 +27,8 @@ def _candidate_pairs(db, face_ids=None):
         JOIN faces f ON f.id=d.face_id""")}
     query = """SELECT f.id,f.photo_id,f.embedding FROM faces f
         JOIN people p ON p.id=f.person_id JOIN photos ph ON ph.id=f.photo_id
-        WHERE p.name='' AND ph.available=1"""
+        WHERE p.name='' AND ph.available=1 AND length(f.embedding)>0
+        AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)"""
     params = () if face_ids is None else face_ids
     if face_ids is not None:
         query += " AND f.id IN (" + ",".join("?" for _ in face_ids) + ")"

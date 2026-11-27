@@ -127,7 +127,12 @@ async function launch(exe, scratch) {
       const img = await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,fromSurface:true});
       await fs.writeFile(destination,Buffer.from(img.data,'base64'));
     };
-    return {click, clickWhere, button, focusText, ready, evaluate, api, shot, close, failures};
+    const pressKey = async (key, code, virtualKey) => {
+      const params={key,code,windowsVirtualKeyCode:virtualKey,nativeVirtualKeyCode:virtualKey};
+      await send('Input.dispatchKeyEvent',{type:'keyDown',...params});
+      await send('Input.dispatchKeyEvent',{type:'keyUp',...params});
+    };
+    return {click, clickWhere, button, focusText, pressKey, ready, evaluate, api, shot, close, failures};
   } catch (err) { await close(); throw err; }
 }
 
@@ -704,6 +709,42 @@ async function main() {
     assert.deepEqual(members.items.map(p=>p.name).sort(),['named-portrait.jpg','faded-print.jpg',...await fs.readdir(reviewFolder)].sort());
     assert.deepEqual(app.failures,[]);
     pass('Accept all confirms all 106 eligible faces beyond the display and 100-item API limits. The badge clears and the automatic album contains all 107 expected photos.');
+    await nav('people');
+    await app.button('Recently accepted');
+    await app.click('.receipt-title');
+    await app.ready('document.querySelectorAll(".history-item").length===48');
+    const [receipt]=(await app.api('recently_accepted')).items;
+    assert.equal(receipt.count,106);
+    await app.click('.history-item .photo');
+    await app.button('People in photo');
+    await app.click('.face-choices button','Jo');
+    await app.focusText('.choose-name input','Casey');
+    await app.button('Save person');
+    await app.ready('document.querySelector(".face-choices")?.innerText.includes("Casey")');
+    await app.click('[aria-label="Close people editor"]');
+    await app.click('[aria-label="Close preview"]');
+    await app.ready('document.querySelector(".history-items")?.innerText.includes("Changed since acceptance")');
+    await app.button('Undo face');
+    await app.ready('document.querySelector(".history-items")?.innerText.includes("Undone")');
+    await app.button('Undo batch');
+    await app.button('Undo 104 matches');
+    await closeDialog();
+    await app.ready('document.querySelector(".receipt")?.innerText.includes("No remaining changes to undo")');
+    assert.equal((await named('Casey')).count,1);
+    assert.equal((await named('Jo')).count,1);
+    pass('Recently accepted can correct one face from its full photo, undo one acceptance and undo the remaining batch without changing the corrected face.');
+    await app.button('All people');
+    await app.click('.unknown-card button','Dismiss');
+    await app.ready('!document.querySelector(".unknown-card")');
+    assert.equal((await app.api('status')).total,107);
+    assert.equal((await app.api('hidden_people'))[0].count,105);
+    await app.button('Dismissed people');
+    await app.button('Restore person');
+    await app.button('All people');
+    await app.ready('document.querySelector(".unknown-card")');
+    assert.equal((await app.api('hidden_people')).length,0);
+    pass('Dismissing a bystander removes the group from Needs a name, keeps every original in the library and restores the group through Dismissed people.');
+    assert.deepEqual(app.failures,[]);
     log.passed=true;
   } catch (err) {
     log.passed=false;log.error=String(err.stack||err);
@@ -719,4 +760,5 @@ async function main() {
     console.log('Smoke report and PNGs: '+output);
   }
 }
-main().catch(err=>{console.error(err.stack||err);process.exitCode=1;});
+module.exports={launch,waitFor,quote,delay};
+if(require.main===module)main().catch(err=>{console.error(err.stack||err);process.exitCode=1;});

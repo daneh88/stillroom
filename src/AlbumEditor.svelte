@@ -1,6 +1,6 @@
 <script lang="ts">
  import {onMount} from 'svelte';
- import {call,countLabel,explain,media,type Album,type Person} from './api';
+ import {call,countLabel,explain,media,type Album,type Person,type Tag} from './api';
  import Modal from './Modal.svelte';
  import Icon from './Icon.svelte';
 
@@ -11,6 +11,8 @@
 
  let name=existing?.name??'';
  let chosen:number[]=[...(existing?.personIds??[])];
+ let mode:'any'|'all'=existing?.peopleMode??'any', from=existing?.dateFrom??'', to=existing?.dateTo??'';
+ let tags:string[]=[...(existing?.tags??[])], availableTags:Tag[]=[], tagError='';
  let people:Person[]=[],query='',busy=false,loading=true,confirmDelete=false,error='',peopleError='';
  $: choices=people.filter(person=>person.name||chosen.includes(person.id));
  $: visible=choices.filter(person=>person.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
@@ -22,7 +24,7 @@
    catch(reason){peopleError=explain(reason)}
    finally{loading=false}
  }
- onMount(()=>{void loadPeople()});
+ onMount(()=>{void loadPeople();call<Tag[]>('tags').then(items=>availableTags=items).catch(e=>tagError=explain(e))});
 
  function toggle(id:number){chosen=chosen.includes(id)?chosen.filter(person=>person!==id):[...chosen,id]}
  function dismiss(){if(!busy)close()}
@@ -30,11 +32,11 @@
    if(busy||!name.trim())return;
    busy=true;error='';
    try{
-     const data={name:name.trim(),personIds:chosen};
+     const data={name:name.trim(),personIds:chosen,peopleMode:mode,dateFrom:from,dateTo:to,tags};
      const result=existing
        ? await call<{id:number}>('update_album',{id:existing.id,...data})
        : await call<{id:number}>('create_album',data);
-     saved({id:result.id,name:data.name,personIds:[...chosen],count:existing?.count??0,coverId:existing?.coverId??null});
+     saved({id:result.id,...data,count:existing?.count??0,coverId:existing?.coverId??null});
    }catch(reason){error=explain(reason)}
    finally{busy=false}
  }
@@ -64,7 +66,8 @@
    <label class="form-field">Album name<input name="albumName" bind:value={name} required maxlength="200" placeholder="e.g. Sunday walks" autocomplete="off"/></label>
    <fieldset class="album-rules" disabled={busy}>
     <legend>Automatically add people</legend>
-    <p>Include photos of anyone you choose, including future imports. You can also add photos yourself.</p>
+    <p>Choose who appears in automatically added photos, including future imports.</p>
+    {#if chosen.length>1}<label class="form-field">People to include<select bind:value={mode}><option value="any">Any selected person</option><option value="all">Everyone together</option></select></label>{/if}
     {#if loading}<p class="loading" role="status">Loading people…</p>
     {:else if peopleError}<p class="form-error" role="alert">{peopleError}</p><button type="button" class="text-btn" on:click={loadPeople}>Try again</button>
     {:else}
@@ -87,6 +90,12 @@
      {/if}
     {/if}
    </fieldset>
+   <details class="extra-rules" open={!!(from||to||tags.length)}>
+    <summary>Dates and tags</summary>
+    <div class="rule-dates"><label class="form-field">From<input type="date" bind:value={from} max={to||undefined}/></label><label class="form-field">To<input type="date" bind:value={to} min={from||undefined}/></label></div>
+    {#if availableTags.length||tags.length}<fieldset class="tag-choices"><legend>Include all selected tags</legend>{#each Array.from(new Set([...availableTags.map(t=>t.name),...tags])).sort() as tag}<label><input type="checkbox" value={tag} bind:group={tags}/> {tag}</label>{/each}</fieldset>{/if}
+    {#if tagError}<p class="form-error">{tagError}</p>{/if}
+   </details>
    {#if error}<p class="form-error" role="alert">{error}</p>{/if}
    <div class="modal-actions">
     {#if existing}<button class="album-delete-link" type="button" disabled={busy} on:click={()=>{error='';confirmDelete=true}}>Delete album…</button>{/if}
@@ -96,3 +105,8 @@
   </form>
  {/if}
 </Modal>
+
+<style>
+ .extra-rules{padding:12px 0}.extra-rules summary{cursor:pointer;font-weight:600}.rule-dates{display:flex;gap:12px}.rule-dates label{flex:1;min-width:0}
+ .tag-choices{display:flex;flex-wrap:wrap;gap:8px 13px;border:0;padding:0;margin:14px 0}.tag-choices legend{margin-bottom:6px;color:var(--muted)}.tag-choices label{white-space:nowrap}
+</style>

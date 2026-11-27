@@ -7,7 +7,9 @@ import catalogue
 
 
 def protected(db, photo_id):
-    return db.execute("SELECT 1 FROM reviews WHERE a=? OR b=? LIMIT 1",(photo_id,photo_id)).fetchone() is not None
+    return db.execute("""SELECT 1 WHERE EXISTS(SELECT 1 FROM reviews WHERE a=? OR b=?)
+        OR EXISTS(SELECT 1 FROM live_pairs WHERE still_id=? OR movie_id=?)""",
+        (photo_id,photo_id,photo_id,photo_id)).fetchone() is not None
 
 
 class ExactPlan:
@@ -18,7 +20,8 @@ class ExactPlan:
         samples = []
         total_bytes = groups = preserved = 0
         rows = db.execute("""SELECT p.*,
-          EXISTS(SELECT 1 FROM reviews r WHERE r.a=p.id OR r.b=p.id) protected,
+          (EXISTS(SELECT 1 FROM reviews r WHERE r.a=p.id OR r.b=p.id)
+           OR EXISTS(SELECT 1 FROM live_pairs l WHERE l.still_id=p.id OR l.movie_id=p.id)) protected,
           EXISTS(SELECT 1 FROM members m JOIN roots r ON r.id=m.root_id WHERE m.photo_id=p.id AND r.mode='copy') managed
           FROM photos p JOIN (SELECT hash FROM photos WHERE available=1 GROUP BY hash HAVING COUNT(*)>1) g ON g.hash=p.hash
           WHERE p.available=1 ORDER BY p.hash,protected DESC,managed DESC,p.id""")
@@ -53,7 +56,7 @@ class ExactPlan:
                     if keeper["hash"] != digest or remove["hash"] != digest:
                         raise ValueError("The file contents have changed since the preview.")
                     if protected(db,remove_id):
-                        raise ValueError("Protected by a Keep both decision.")
+                        raise ValueError("This file belongs to a Live Photo or a Keep both decision.")
                     catalogue.recycle_checked(db,remove,keeper)
                 self.recycled += 1
                 self.bytes += remove["bytes"]

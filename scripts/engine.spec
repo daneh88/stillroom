@@ -21,12 +21,13 @@ for name in packages:
         if name == "onnxruntime" and rel in ("onnxruntime/LICENSE","onnxruntime/ThirdPartyNotices.txt"):
             notices.append((str(dist.locate_file(item)),"licences/onnxruntime"))
 python_licence = Path(sys.base_prefix)/"LICENSE.txt"
+notices.append((str(root/"engine"/"read-text.ps1"),"."))
 if python_licence.is_file():
     notices.append((str(python_licence),"licences/python"))
 hidden = ["send2trash.win.modern","send2trash.win.IFileOperationProgressSink","win32com.shell.shell","win32com.shell.shellcon","pythoncom","pywintypes","pillow_heif","_pillow_heif"]
 analysis = Analysis([str(root/"engine"/"worker.py")],pathex=[str(root/"engine")],binaries=binaries,datas=notices,hiddenimports=hidden,
                     excludes=["tkinter","matplotlib","IPython","pytest","scipy","pandas","PyQt5","PySide6","torch","onnx","tokenizers","transformers","sympy"])
-# OpenCV handles still images. Its optional video-only FFmpeg plug-in is unnecessary here.
+# Installed Windows Shell thumbnail providers supply movie posters.
 analysis.binaries = [item for item in analysis.binaries if "opencv_videoio_ffmpeg" not in item[0].lower()]
 archive = PYZ(analysis.pure)
 exe = EXE(archive,analysis.scripts,[],exclude_binaries=True,name="stillroom-engine",console=True,upx=False,icon=str(root/"src-tauri"/"icons"/"icon.ico"))

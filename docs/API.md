@@ -66,7 +66,18 @@ For progress updates, pass `limit:12` and reuse the same token until `done`. Tot
 
 ## Live updates and native commands
 
-The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags`, `albums` and `match_notice`. Album views react to album edits, photo availability and people changes. The People badge also responds to changes in review read state. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
+The 1.5 worker adds the following operations. The existing album, photo and person IDs remain valid across an upgrade.
+
+| Area | Operations and behaviour |
+| --- | --- |
+| People | `set_person_hidden {id,hidden}` changes an unnamed group's visibility. `hidden_people` lists dismissed groups. `recently_accepted` and `accepted_batch_items` page through recorded decisions. `undo_face_acceptance {id,faceId?}` reverses eligible decisions in one batch. `photo_people`, `correct_photo_face` and `add_manual_face` support the full-photo editor. |
+| Timeline | `timeline_index` returns dates, ordered IDs and optional stacks for the current query. `timeline_items` retrieves details by ID. `set_photo_flag` sets favourite or archive state, `set_stack_pick` changes the cover and `correct_photo_dates` records non-destructive date corrections. |
+| Smart rules | Album writes and timeline filters accept `personIds`, `peopleMode` (any/all), `tags`, `dateFrom` and `dateTo`. Dates are inclusive. All selected tags are required. A manual include or exclusion takes precedence over the album rule. |
+| Local OCR | `ocr_configure {enabled}` controls local text indexing. `ocr_status` reports progress and recognition errors. Existing photo queries can search indexed words. |
+| Storage | `library_backup`, `library_restore` and `album_export` start background transfers. `storage_status` returns progress, errors or a completion receipt. `backup_info` reads a backup manifest. `apply_restore` opens a prepared catalogue. `cancel_prepared_restore` discards a preparation before application begins. |
+| Phone and video | `phone_start {path}`, `phone_status` and `phone_stop` control an explicitly opened transfer session. The local movie protocol serves byte ranges through a catalogue ID. |
+
+The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags`, `albums`, `timeline`, `text_index`, `phone` and `match_notice`. Album views react to album edits, photo availability and people changes. The People badge also responds to changes in review read state. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
 
 The native folder picker returns an absolute directory path or null. `reveal_photo` opens the containing directory in Explorer using a catalogue photo ID. The local media protocol serves `thumb/{photoId}`, `preview/{photoId}` and `face/{faceId}`. Call `photo` to prepare a preview before displaying it.
 

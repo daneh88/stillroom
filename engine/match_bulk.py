@@ -9,16 +9,22 @@ import face_matching
 
 
 def _eligible_faces(db, person_id):
-    ranked, _ = face_matching._rank(db, person_id, include_embedding=True)
-    per_photo = Counter(row[1] for _, row in ranked)
+    ranked, _ = face_matching._rank(db, person_id)
+    per_photo = Counter(match.row[1] for match in ranked)
     # An individual review can choose a face in a group shot. Bulk approval
     # leaves every plausible face in that shot available for individual review.
     unique = set()
-    for _, (face, photo, source, _, _, embedding) in ranked:
+    conflicts = 0
+    for match in ranked:
+        if not match.strong:
+            continue
+        face, photo, source, _, _, embedding = match.row
         if per_photo[photo] == 1:
             signature = blake2s(embedding, digest_size=16).digest()
             unique.add((face, photo, source, signature))
-    return unique, len(ranked) - len(unique)
+        else:
+            conflicts += 1
+    return unique, conflicts
 
 
 @dataclass

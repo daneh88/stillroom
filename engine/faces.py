@@ -252,7 +252,7 @@ class FaceEngine:
 def people(db, *, hidden=False):
     rows = db.execute("""
         SELECT p.id, p.name, min(f.id), count(DISTINCT f.photo_id) FROM people p
-        JOIN faces f ON f.person_id=p.id JOIN photos ph ON ph.id=f.photo_id
+        JOIN unignored_faces f ON f.person_id=p.id JOIN photos ph ON ph.id=f.photo_id
         WHERE ph.available=1 AND EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)=? GROUP BY p.id
         ORDER BY count(DISTINCT f.photo_id) DESC, p.id
     """,(int(hidden),))
@@ -261,7 +261,7 @@ def people(db, *, hidden=False):
 
 
 def person_faces(db, person_id):
-    rows = db.execute("SELECT f.id,f.photo_id FROM faces f JOIN photos ph ON ph.id=f.photo_id "
+    rows = db.execute("SELECT f.id,f.photo_id FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id "
                       "WHERE f.person_id=? AND ph.available=1 ORDER BY f.photo_id,f.id", (person_id,))
     return [dict(id=face_id, photoId=photo_id) for face_id, photo_id in rows]
 

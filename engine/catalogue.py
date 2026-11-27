@@ -296,7 +296,7 @@ class Catalogue:
             details.update({k: job[k] for k in ("phase","done","total","errors","message")})
             details["state"] = ("paused" if paused else "running") if pending else ("error" if job["state"] == "failed" else "idle")
         counts = [db.execute("SELECT COUNT(*) FROM ("+sql+")").fetchone()[0] for sql in (EXACT,SIMILAR)]
-        people = db.execute("SELECT COUNT(DISTINCT f.person_id) FROM faces f JOIN photos p ON p.id=f.photo_id "
+        people = db.execute("SELECT COUNT(DISTINCT f.person_id) FROM unignored_faces f JOIN photos p ON p.id=f.photo_id "
                             "WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=f.person_id)").fetchone()[0]
         return {"total":db.execute("SELECT COUNT(*) FROM photos p WHERE available=1 AND "+video_media.PRIMARY_ITEM).fetchone()[0],
                 "roots":roots,"job":details,"people":people,"exact":counts[0],"similar":counts[1]}
@@ -313,7 +313,7 @@ class Catalogue:
             parts.append("p.folder_key=?")
             values.append(media.key(params["folder"]))
         if params.get("person"):
-            parts.append("EXISTS(SELECT 1 FROM faces f WHERE f.photo_id=p.id AND f.person_id=?)")
+            parts.append("EXISTS(SELECT 1 FROM unignored_faces f WHERE f.photo_id=p.id AND f.person_id=?)")
             values.append(int(params["person"]))
         if params.get("tag"):
             parts.append("""p.hash IN (SELECT t.content_hash FROM photo_tags t JOIN tag_scans s USING(content_hash)
@@ -324,7 +324,7 @@ class Catalogue:
                 literal = '"' + term.replace('"','""') + '"'
                 parts.append("""p.id IN (
                     SELECT rowid FROM photo_search WHERE photo_search MATCH ?
-                    UNION SELECT f.photo_id FROM faces f WHERE f.person_id IN
+                    UNION SELECT f.photo_id FROM unignored_faces f WHERE f.person_id IN
                     (SELECT rowid FROM person_search WHERE person_search MATCH ?)
                     UNION SELECT pp.id FROM photo_tags t JOIN tag_scans s USING(content_hash)
                     JOIN photos pp ON pp.available=1 AND pp.hash=t.content_hash
@@ -335,7 +335,7 @@ class Catalogue:
             escaped = term.replace("!","!!").replace("%","!%").replace("_","!_")
             text = "%"+escaped+"%"
             parts.append("""(p.path LIKE ? ESCAPE '!' OR p.captured LIKE ? ESCAPE '!' OR EXISTS
-              (SELECT 1 FROM faces f JOIN people g ON g.id=f.person_id WHERE f.photo_id=p.id AND g.name LIKE ? ESCAPE '!')
+              (SELECT 1 FROM unignored_faces f JOIN people g ON g.id=f.person_id WHERE f.photo_id=p.id AND g.name LIKE ? ESCAPE '!')
               OR p.hash IN (SELECT t.content_hash FROM photo_tags t JOIN tag_scans s USING(content_hash)
               WHERE s.model_version=? AND t.name LIKE ? ESCAPE '!')
               OR p.hash IN (SELECT content_hash FROM ocr_search WHERE content LIKE ? ESCAPE '!'))""")
@@ -501,7 +501,7 @@ class Catalogue:
         if method == "face_suggestions":
             db.execute("BEGIN")
             return faces.find_suggestions(db,p["id"],p.get("limit",24),new_first=p.get("newFirst",False),
-                                          retain_face_ids=p.get("retainFaceIds",[]))
+                                          retain_face_ids=p.get("retainFaceIds",[]),strength=p.get("strength","strong"))
         if method == "review_face_suggestion":
             with self.files_lock:
                 db.execute("BEGIN IMMEDIATE")

@@ -68,7 +68,7 @@ class MatchBatchTests(unittest.TestCase):
         return self.call("accept_match_batch", id=self.target, token=preview["token"])
 
     def test_accepts_beyond_display_limit_updates_album_and_future_imports(self):
-        candidates = [self.face(self.source, vector(2, .90)) for _ in range(157)]
+        candidates = [self.face(self.source, vector(2, .80)) for _ in range(157)]
         self.db.commit()
         album = self.call("create_album", name="Jamie", personIds=[self.target])["id"]
         self.assertEqual(len(self.call("face_suggestions", id=self.target, limit=100)["items"]), 100)
@@ -93,15 +93,15 @@ class MatchBatchTests(unittest.TestCase):
         self.assertEqual(self.call("photos", album=album)["total"], 157)
 
     def test_stale_membership_decisions_changed_embedding_and_same_photo_conflicts(self):
-        confirmed = self.face(self.source, vector(1, .9))
-        moved = self.face(self.source, vector(2, .9))
-        dismissed = self.face(self.source, vector(3, .9))
-        duplicate_of_dismissed = self.face(self.source, vector(3, .9))
-        changed = self.face(self.source, vector(4, .9))
-        unavailable = self.face(self.source, vector(5, .9))
-        ambiguous = self.face(self.source, vector(6, .9))
-        conflict = self.face(self.source, vector(7, .9))
-        conflict2 = self.face(self.source, vector(8, .9), self.photo(conflict))
+        confirmed = self.face(self.source, vector(1, .8))
+        moved = self.face(self.source, vector(2, .8))
+        dismissed = self.face(self.source, vector(3, .8))
+        duplicate_of_dismissed = self.face(self.source, vector(3, .8))
+        changed = self.face(self.source, vector(4, .8))
+        unavailable = self.face(self.source, vector(5, .8))
+        ambiguous = self.face(self.source, vector(6, .8))
+        conflict = self.face(self.source, vector(7, .8))
+        conflict2 = self.face(self.source, vector(8, .8), self.photo(conflict))
         future_suggestion = self.face(self.source, vector(1))
         preview = self.preview()
         self.assertEqual((preview["count"], preview["conflicts"]), (7, 2))
@@ -109,10 +109,10 @@ class MatchBatchTests(unittest.TestCase):
                   decision="dismiss")
         new_group = self.group()
         self.db.execute("UPDATE faces SET person_id=? WHERE id=?", (new_group, moved))
-        self.db.execute("UPDATE faces SET embedding=? WHERE id=?", (vector(9, .9), changed))
+        self.db.execute("UPDATE faces SET embedding=? WHERE id=?", (vector(9, .8), changed))
         self.db.execute("UPDATE photos SET available=0 WHERE id=?", (self.photo(unavailable),))
-        late_conflict = self.face(self.source, vector(10, .9), self.photo(ambiguous))
-        later_face = self.face(self.source, vector(11, .9))
+        late_conflict = self.face(self.source, vector(10, .8), self.photo(ambiguous))
+        later_face = self.face(self.source, vector(11, .8))
         self.assertEqual(self.accept(preview), {"accepted": 1, "skipped": 6})
         self.assertEqual(self.owner(confirmed), self.target)
         self.assertEqual(self.owner(moved), new_group)
@@ -123,8 +123,8 @@ class MatchBatchTests(unittest.TestCase):
         self.assertIn(future_suggestion, {item["faceId"] for item in remaining})
 
     def test_commit_failure_rolls_back_every_write_then_same_token_retries(self):
-        first = self.face(self.source, vector(1, .9))
-        second = self.face(self.source, vector(2, .9))
+        first = self.face(self.source, vector(1, .8))
+        second = self.face(self.source, vector(2, .8))
         preview = self.preview()
         self.db.executescript("""CREATE TABLE bad_commit(person_id INTEGER REFERENCES people(id)
                 DEFERRABLE INITIALLY DEFERRED);
@@ -137,10 +137,26 @@ class MatchBatchTests(unittest.TestCase):
         self.db.execute("DROP TRIGGER fail_confirmation")
         self.assertEqual(self.accept(preview), {"accepted": 2, "skipped": 0})
 
+    def test_weaker_sibling_blocks_strong_batch_and_tiers_page_independently(self):
+        many = [self.face(self.source,vector(2,.7)) for _ in range(103)]
+        conflicted = many[-1]
+        weak = self.face(self.source,vector(3,.9),self.photo(conflicted))
+        borderline = self.face(self.source,vector(4,.9))
+        preview = self.preview()
+        self.assertEqual((preview["count"],preview["conflicts"]),(102,1))
+        for tier,expected in (("strong",many),("weaker",[weak,borderline])):
+            page = self.call("face_suggestions",id=self.target,strength=tier,limit=100)
+            self.assertEqual((page["strongTotal"],page["weakerTotal"],page["total"]),(103,2,len(expected)))
+            self.assertEqual([v["faceId"] for v in page["items"]],expected[:100])
+            self.assertEqual({v["strength"] for v in page["items"]},{tier})
+        self.assertEqual(self.accept(preview),{"accepted":102,"skipped":0})
+        for fid in (weak,borderline,conflicted):
+            self.assertEqual(self.owner(fid),self.source)
+
     def test_new_first_reaches_unseen_beyond_limit_and_keeps_eligible_cards_in_order(self):
         top = [self.face(self.source, vector(1, .4)) for _ in range(100)]
-        newer = self.face(self.source, vector(2, .8))
-        newest = self.face(self.source, vector(3, .9))
+        newer = self.face(self.source, vector(2, .7))
+        newest = self.face(self.source, vector(3, .8))
         self.db.commit()
         self.call("mark_match_suggestions_seen", id=self.target, faceIds=top)
 
@@ -156,14 +172,14 @@ class MatchBatchTests(unittest.TestCase):
         keep = [newest, top[2], top[2], top[1], self.reference]
         self.assertEqual(page(newFirst=True, retainFaceIds=keep), ([newest, top[2], newer, top[0]], 101, 1))
         self.assertEqual(page(retainFaceIds=keep), ([top[0], *top[2:5]], 101, 1))
-        for options in ({"newFirst": 1}, {"newFirst": None}, {"retainFaceIds": None}, {"retainFaceIds": "1"},
+        for options in ({"strength": "all"}, {"strength":None}, {"newFirst": 1}, {"newFirst": None}, {"retainFaceIds": None}, {"retainFaceIds": "1"},
                         {"retainFaceIds": [0]}, {"retainFaceIds": [True]}, {"retainFaceIds": [2**63]},
                         {"retainFaceIds": [1] * 101}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 page(**options)
 
     def test_expired_evicted_other_person_and_previous_session_tokens(self):
-        self.face(self.source, vector(1, .9))
+        self.face(self.source, vector(1, .8))
         token = self.preview()["token"]
         with self.assertRaisesRegex(ValueError, "preview"):
             self.call("accept_match_batch", id=self.source, token=token)

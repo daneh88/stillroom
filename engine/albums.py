@@ -22,7 +22,7 @@ CREATE VIEW IF NOT EXISTS album_members AS
     SELECT album_id, photo_id FROM album_choices WHERE included = 1
     UNION
     SELECT ap.album_id, f.photo_id
-    FROM album_people ap JOIN faces f ON f.person_id = ap.person_id
+    FROM album_people ap JOIN unignored_faces f ON f.person_id = ap.person_id
     WHERE NOT EXISTS (
         SELECT 1 FROM album_choices c WHERE c.album_id = ap.album_id
             AND c.photo_id = f.photo_id AND c.included = 0);
@@ -36,19 +36,19 @@ def _ids(values, label):
 
 
 def init_rules(db):
-    if db.execute("SELECT 1 FROM settings WHERE key='advanced_album_rules_1'").fetchone():
+    if db.execute("SELECT 1 FROM settings WHERE key='album_ignored_faces_1'").fetchone():
         return
     db.executescript(f"""
         BEGIN;
-        CREATE TABLE album_rules(album_id INTEGER PRIMARY KEY REFERENCES albums(id) ON DELETE CASCADE,
+        CREATE TABLE IF NOT EXISTS album_rules(album_id INTEGER PRIMARY KEY REFERENCES albums(id) ON DELETE CASCADE,
             people_mode TEXT NOT NULL, date_from TEXT NOT NULL, date_to TEXT NOT NULL);
-        CREATE TABLE album_tags(album_id INTEGER REFERENCES albums(id) ON DELETE CASCADE,
+        CREATE TABLE IF NOT EXISTS album_tags(album_id INTEGER REFERENCES albums(id) ON DELETE CASCADE,
             name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(album_id,name)) WITHOUT ROWID;
         DROP VIEW album_members;
         CREATE VIEW album_members AS
         SELECT album_id,photo_id FROM album_choices WHERE included=1
         UNION
-        SELECT ap.album_id,f.photo_id FROM album_people ap JOIN faces f ON f.person_id=ap.person_id
+        SELECT ap.album_id,f.photo_id FROM album_people ap JOIN unignored_faces f ON f.person_id=ap.person_id
         WHERE NOT EXISTS(SELECT 1 FROM album_rules r WHERE r.album_id=ap.album_id)
           AND NOT EXISTS(SELECT 1 FROM album_choices c WHERE c.album_id=ap.album_id AND c.photo_id=f.photo_id AND c.included=0)
         UNION
@@ -60,13 +60,14 @@ def init_rules(db):
                OR EXISTS(SELECT 1 FROM album_tags WHERE album_id=r.album_id))
           AND (NOT EXISTS(SELECT 1 FROM album_people WHERE album_id=r.album_id) OR CASE WHEN r.people_mode='all' THEN
               NOT EXISTS(SELECT 1 FROM album_people ap WHERE ap.album_id=r.album_id AND NOT EXISTS(
-                      SELECT 1 FROM faces f WHERE f.photo_id=p.id AND f.person_id=ap.person_id))
-            ELSE EXISTS(SELECT 1 FROM faces f JOIN album_people ap ON ap.person_id=f.person_id
+                      SELECT 1 FROM unignored_faces f WHERE f.photo_id=p.id AND f.person_id=ap.person_id))
+            ELSE EXISTS(SELECT 1 FROM unignored_faces f JOIN album_people ap ON ap.person_id=f.person_id
                       WHERE f.photo_id=p.id AND ap.album_id=r.album_id) END)
           AND NOT EXISTS(SELECT 1 FROM album_tags t WHERE t.album_id=r.album_id AND NOT EXISTS(
               SELECT 1 FROM photo_tags pt JOIN tag_scans s USING(content_hash)
               WHERE pt.content_hash=p.hash AND pt.name=t.name AND s.model_version='{visual_tags.MODEL_VERSION}'));
-        INSERT INTO settings VALUES('advanced_album_rules_1','1');
+        INSERT OR IGNORE INTO settings VALUES('advanced_album_rules_1','1');
+        INSERT INTO settings VALUES('album_ignored_faces_1','1');
         COMMIT;
     """)
 
@@ -91,7 +92,7 @@ def filter_rules(parts,values,params):
     people=_ids(params.get("personIds",[]),"people")
     if people:
         marks=",".join("?" for _ in people)
-        test=f"SELECT f.person_id FROM faces f WHERE f.photo_id=p.id AND f.person_id IN ({marks})"
+        test=f"SELECT f.person_id FROM unignored_faces f WHERE f.photo_id=p.id AND f.person_id IN ({marks})"
         if mode=="all":
             parts.append("(SELECT COUNT(DISTINCT person_id) FROM ("+test+"))=?")
             values.extend([*people,len(people)])

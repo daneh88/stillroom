@@ -41,7 +41,8 @@ async function main(){
   pass('Dark mode persists across restart and switching back to Light updates the live window.');
   await app.click('[data-import=open]');await app.focusText('input[name=source]',source);await app.button('Index folder');
   await app.ready('document.querySelector(".photo-tile") && !document.querySelector(".job-bar")');
-  await settings();await app.clickWhere('Array.from(document.querySelectorAll("label")).find(e=>e.innerText.includes("Index text for search"))','enable local OCR');
+  await settings();
+  await app.clickWhere('Array.from(document.querySelectorAll("label")).find(e=>e.innerText.includes("Index text for search"))?.querySelector("input:enabled")','enable local OCR');
   await waitFor(async()=>{const s=await app.api('ocr_status');return s.enabled&&s.done===1&&!s.errors&&!s.problem},'Windows OCR',30000);
   await closeSettings();await app.focusText('input[aria-label="Search your library"]','fixture');
   await app.ready('document.querySelector(".photo-tile")?.title==="scan.png"');

@@ -23,11 +23,11 @@ For a phone import, open **Import photos → From phone** and choose a receiving
 
 ## Find more photos of a person
 
-In **People**, open a named person and choose **Find more photos of this person**. The review uses saved face measurements to find possible matches among unnamed faces. Select a face crop to inspect the full photo and its date. **Confirm** adds that face to the person and makes it an example for future imports. **Dismiss** records your choice for that face and person. Other faces in the same picture or unnamed group keep their existing assignments.
+In **People**, open a named person and choose **Find more photos of this person**. **Strong matches** shows faces with a high similarity score and a clear lead over other named people. Open **Weaker matches** to review lower-scoring faces or close calls individually. You can switch views even when there are no strong matches. Both use your saved face measurements.
 
-The **People** badge counts unseen suggestions. Open **New suggested matches** or choose a person's name in that section to see their unseen faces first. Opening a review marks the suggestions shown on that page as seen. They remain available under **Suggested matches** until you confirm or dismiss them.
+Click a crop to see the full photo. **Confirm** assigns that face to the person and makes it an example for future imports. **Dismiss** skips the face for the person being reviewed. **Ignore this face** skips that detection for everyone in one click. The original photo, its other faces and other photos in the group stay available. Use **Undo** immediately after an accidental ignore.
 
-To accept a person's suggestions together, choose **Accept all** and check the name and count before confirming. This includes matches beyond the current page. If several faces in one photo could be that person, choose the correct face individually.
+The **People** badge counts unseen strong matches. Open **New suggested matches** to see those faces first. Bulk acceptance applies to strong matches across all pages. Check the name and count before confirming. If several faces in one photo could be that person, choose the correct face individually.
 
 Stillroom uses faces already grouped under a name as starting examples when upgrading an older library. Confirming photos from different ages and appearances gives the matcher more examples for that person. Albums following the person update when you confirm a match.
 
@@ -69,7 +69,7 @@ Run this command in PowerShell from the project directory.
 .\scripts\build-windows.ps1
 ```
 
-The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.1_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.5.2_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
 
 ## Project files
 

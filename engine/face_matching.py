@@ -1,4 +1,6 @@
 """Saved reference faces, import matching and local suggestions for a named person."""
+from typing import NamedTuple
+
 import numpy as np
 import people_review
 
@@ -10,6 +12,10 @@ MAX_SUGGESTIONS = 100
 
 
 def init_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS ignored_faces(
+        face_id INTEGER PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE)""")
+    db.execute("""CREATE VIEW IF NOT EXISTS unignored_faces AS
+        SELECT * FROM faces WHERE id NOT IN (SELECT face_id FROM ignored_faces)""")
     db.execute("""CREATE TABLE IF NOT EXISTS face_examples(
         face_id INTEGER PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE,
         origin TEXT NOT NULL CHECK(origin IN ('legacy','group','confirmed')))""")
@@ -37,11 +43,11 @@ def init_schema(db):
     if installed:
         # Older releases stored the named group, but no individual approvals.
         db.execute("""INSERT INTO face_examples(face_id,origin)
-            SELECT f.id,'legacy' FROM faces f JOIN people p ON p.id=f.person_id WHERE p.name<>'' """)
+            SELECT f.id,'legacy' FROM unignored_faces f JOIN people p ON p.id=f.person_id WHERE p.name<>'' """)
 
 
 def mark_group(db, person_id):
-    db.execute("INSERT OR IGNORE INTO face_examples SELECT id,'group' FROM faces WHERE person_id=? AND length(embedding)>0", (person_id,))
+    db.execute("INSERT OR IGNORE INTO face_examples SELECT id,'group' FROM unignored_faces WHERE person_id=? AND length(embedding)>0", (person_id,))
 
 
 def copy_assignment(db, digest, face, used_people):
@@ -49,7 +55,7 @@ def copy_assignment(db, digest, face, used_people):
     # was scanned. Compare the same measured face at the same location only.
     _, _, embedding, *box = face
     peers = db.execute("""SELECT f.person_id,p.name,e.origin FROM face_scans s
-        JOIN faces f ON f.photo_id=s.photo_id JOIN people p ON p.id=f.person_id
+        JOIN unignored_faces f ON f.photo_id=s.photo_id JOIN people p ON p.id=f.person_id
         LEFT JOIN face_examples e ON e.face_id=f.id WHERE s.content_hash=? AND f.embedding=?
         AND f.x=? AND f.y=? AND f.w=? AND f.h=? ORDER BY f.id""",(digest,embedding,*box))
     denied = {r[0] for r in db.execute("""SELECT DISTINCT d.person_id FROM face_dismissals d
@@ -75,7 +81,7 @@ def copy_assignment(db, digest, face, used_people):
 class NamedProfiles:
     def __init__(self, db):
         rows = db.execute("""SELECT f.person_id, f.embedding, min(f.photo_id), max(f.photo_id)
-            FROM face_examples e JOIN faces f ON f.id=e.face_id JOIN people p ON p.id=f.person_id
+            FROM face_examples e JOIN unignored_faces f ON f.id=e.face_id JOIN people p ON p.id=f.person_id
             JOIN photos ph ON ph.id=f.photo_id
             WHERE p.name<>'' AND ph.available=1 GROUP BY f.person_id,f.embedding ORDER BY f.person_id""")
         ids, offsets, vectors, sole_photo = [], [], [], []
@@ -97,13 +103,9 @@ class NamedProfiles:
         similarity[self.sole_photo==photo_id] = -1
         return np.maximum.reduceat(similarity,self.offsets)
 
-    def reference_sets(self, person_id):
-        if person_id not in self.ids:
-            return self.vectors[:0], self.vectors
-        index = self.ids.index(person_id)
-        first = self.offsets[index]
-        last = self.offsets[index+1] if index+1<len(self.ids) else len(self.vectors)
-        return self.vectors[first:last], np.concatenate((self.vectors[:first],self.vectors[last:]))
+    def reference_count(self, index):
+        end = self.offsets[index+1] if index+1 < len(self.ids) else len(self.vectors)
+        return end-self.offsets[index]
 
 
 def unnamed_representatives(db, photo_id):
@@ -111,8 +113,8 @@ def unnamed_representatives(db, photo_id):
     # clustering behaviour until the owner names or merges the group.
     rows = db.execute("""
         SELECT p.id,
-            (SELECT embedding FROM faces WHERE person_id=p.id AND photo_id<>? AND length(embedding)>0 ORDER BY id ASC LIMIT 1),
-            (SELECT embedding FROM faces WHERE person_id=p.id AND photo_id<>? AND length(embedding)>0 ORDER BY id DESC LIMIT 1)
+            (SELECT embedding FROM unignored_faces WHERE person_id=p.id AND photo_id<>? AND length(embedding)>0 ORDER BY id ASC LIMIT 1),
+            (SELECT embedding FROM unignored_faces WHERE person_id=p.id AND photo_id<>? AND length(embedding)>0 ORDER BY id DESC LIMIT 1)
         FROM people p WHERE p.name=''
     """, (photo_id, photo_id))
     ids, vectors = [], []
@@ -150,62 +152,92 @@ def _require_named(db, person_id):
         raise ValueError("Choose an existing named person.")
 
 
-def _rank(db, person_id, face_id=None, *, include_embedding=False):
-    _require_named(db,person_id)
-    examples, rivals = NamedProfiles(db).reference_sets(person_id)
-    if not len(examples):
-        return [], 0
-    dismissed = {row[0] for row in db.execute("""SELECT f.embedding FROM face_dismissals d
-        JOIN faces f ON f.id=d.face_id WHERE d.person_id=?""",(person_id,))}
+class ReviewMatch(NamedTuple):
+    person: int
+    strong: bool
+    score: float
+    row: tuple
+
+
+def review_candidates(db, profiles, *, target=None, face_ids=None):
+    """With a target, stream both tiers. Without one, stream each clear winner for the badge."""
+    if not profiles.ids:
+        return
+    occupied = {tuple(row) for row in db.execute("""SELECT f.photo_id,f.person_id FROM unignored_faces f
+        JOIN people p ON p.id=f.person_id WHERE p.name<>''""")}
+    dismissed = {tuple(row) for row in db.execute("""SELECT d.person_id,f.embedding FROM face_dismissals d
+        JOIN faces f ON f.id=d.face_id""")}
     sql = """SELECT f.id,f.photo_id,f.person_id,ph.name,ph.captured,f.embedding
-        FROM faces f JOIN photos ph ON ph.id=f.photo_id JOIN people p ON p.id=f.person_id
+        FROM unignored_faces f JOIN photos ph ON ph.id=f.photo_id JOIN people p ON p.id=f.person_id
         WHERE p.name='' AND ph.available=1 AND length(f.embedding)>0
-        AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id) AND NOT EXISTS(
-            SELECT 1 FROM faces sibling WHERE sibling.photo_id=f.photo_id AND sibling.person_id=?)"""
-    params = (person_id,)
-    if face_id is not None:
-        sql += " AND f.id=?"
-        params = (person_id,face_id)
-    cursor = db.execute(sql,params)
-    ranked = []
+        AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)"""
+    if face_ids is not None:
+        sql += " AND f.id IN (" + ",".join("?" for _ in face_ids) + ")"
+    cursor = db.execute(sql,face_ids or ())
     while rows := cursor.fetchmany(128):
-        rows = [row for row in rows if row[5] not in dismissed]
-        if not rows:
-            continue
-        batch = np.asarray([np.frombuffer(row[5],dtype="<f4") for row in rows])
-        scores = (batch @ examples.T).max(axis=1)
-        eligible = np.flatnonzero(scores>=REVIEW_SIMILARITY)
-        if len(eligible) and len(rivals):
-            competing = (batch[eligible] @ rivals.T).max(axis=1)
-            # A close call may be offered for review, but never automatically
-            # reassigned. Suppress a suggestion if a rival is plainly stronger.
-            eligible = eligible[scores[eligible]+MIN_LEAD>=competing]
-        width = 6 if include_embedding else 5
-        ranked.extend((float(scores[i]),rows[i][:width]) for i in eligible)
-    ranked.sort(key=lambda item:(-item[0],item[1][0]))
-    return ranked, len(examples)
+        vectors = np.asarray([np.frombuffer(row[5],dtype="<f4") for row in rows])
+        scores = np.maximum.reduceat(vectors @ profiles.vectors.T,profiles.offsets,axis=1)
+        indices = np.arange(len(rows))
+        winners = scores.argmax(axis=1)
+        best = scores[indices,winners]
+        scores[indices,winners] = -np.inf
+        runner_up = scores.max(axis=1)
+        scores[indices,winners] = best
+        clear = (best >= MIN_SIMILARITY) & (best-runner_up >= MIN_LEAD)
+        if target is None:
+            row_indices = np.flatnonzero(clear)
+            person_indices = winners[row_indices]
+        else:
+            selected = scores[:,target]
+            row_indices = np.flatnonzero((selected>=REVIEW_SIMILARITY) & (selected+MIN_LEAD>=best))
+            person_indices = np.full(len(row_indices),target)
+        for i,j in zip(row_indices,person_indices):
+            person = profiles.ids[j]
+            row = rows[i]
+            if (row[1],person) not in occupied and (person,row[5]) not in dismissed:
+                yield ReviewMatch(person,bool(clear[i] and winners[i]==j),float(scores[i,j]),row)
 
 
-def find_suggestions(db, person_id, limit=16, *, new_first=False, retain_face_ids=()):
+def _rank(db, person_id, face_id=None):
+    _require_named(db,person_id)
+    profiles = NamedProfiles(db)
+    if person_id not in profiles.ids:
+        return [], 0
+    index = profiles.ids.index(person_id)
+    ids = None if face_id is None else [face_id]
+    ranked = sorted(review_candidates(db,profiles,target=index,face_ids=ids),
+                    key=lambda m:(-m.score,m.row[0]))
+    return ranked, profiles.reference_count(index)
+
+
+def find_suggestions(db, person_id, limit=16, *, strength="strong", new_first=False, retain_face_ids=()):
     if type(person_id) is not int or not 0 < person_id <= 2**63 - 1:
         raise ValueError("Choose an existing named person.")
     if type(limit) is not int or limit<1:
         raise ValueError("Choose a positive number of suggestions.")
+    if strength not in ("strong","weaker"):
+        raise ValueError("Choose strong or weaker matches.")
     if type(new_first) is not bool:
         raise ValueError("Choose a valid suggestion order.")
     if (not isinstance(retain_face_ids, (list, tuple)) or len(retain_face_ids) > MAX_SUGGESTIONS or
             any(type(face_id) is not int or not 0 < face_id <= 2**63 - 1 for face_id in retain_face_ids)):
         raise ValueError("Choose the suggested faces shown on this page.")
     ranked, count = _rank(db,person_id)
+    strong_total = sum(m.strong for m in ranked)
+    weaker_total = len(ranked)-strong_total
+    page = [m for m in ranked if m.strong==(strength=="strong")]
     if new_first:
         retained = {face: index for index, face in enumerate(dict.fromkeys(retain_face_ids))}
         seen = {row[0] for row in db.execute("SELECT face_id FROM face_suggestion_seen WHERE person_id=?",
                                              (person_id,))}
-        # The stable sort preserves similarity order within the unseen and seen groups.
-        ranked.sort(key=lambda item: retained.get(item[1][0], len(retained) + (item[1][0] in seen)))
-    items = [dict(faceId=face,photoId=photo,sourcePersonId=source,name=name,captured=captured)
-             for _,(face,photo,source,name,captured) in ranked[:min(limit,MAX_SUGGESTIONS)]]
-    return {"items":items,"total":len(ranked),"exampleCount":count}
+        page.sort(key=lambda m:retained.get(m.row[0],len(retained)+(m.row[0] in seen)))
+    items = []
+    for match in page[:min(limit,MAX_SUGGESTIONS)]:
+        face,photo,source,name,captured,_ = match.row
+        items.append(dict(faceId=face,photoId=photo,sourcePersonId=source,name=name,captured=captured,
+                          strength=strength))
+    return {"items":items,"total":len(page),"exampleCount":count,"strongTotal":strong_total,
+            "weakerTotal":weaker_total}
 
 
 def confirm_faces(db, person_id, assignments):
@@ -224,19 +256,29 @@ def confirm_faces(db, person_id, assignments):
 
 
 def review_suggestion(db, person_id, face_id, source_person_id, decision):
-    if decision not in ("confirm","dismiss"):
-        raise ValueError("Choose Confirm or Dismiss.")
+    if decision not in ("confirm","dismiss","ignore","unignore"):
+        raise ValueError("Choose a valid face review action.")
+    if any(type(value) is not int or not 0 < value <= 2**63-1 for value in (person_id,face_id,source_person_id)):
+        raise ValueError("Choose an existing face suggestion.")
     _require_named(db,person_id)
-    row = db.execute("""SELECT f.person_id,e.origin FROM faces f
+    row = db.execute("""SELECT f.person_id,e.origin,p.name FROM faces f JOIN people p ON p.id=f.person_id
         LEFT JOIN face_examples e ON e.face_id=f.id WHERE f.id=?""",(face_id,)).fetchone()
     if decision=="confirm" and row and row[0]==person_id and row[1]=="confirmed":
         return {"ok":True}
     if decision=="dismiss" and db.execute("SELECT 1 FROM face_dismissals WHERE person_id=? AND face_id=?",
                                          (person_id,face_id)).fetchone():
         return {"ok":True}
-    if not row or row[0]!=source_person_id or not _rank(db,person_id,face_id)[0]:
+    if decision in ("ignore","unignore") and row and row[0]==source_person_id and not row[2]:
+        if decision=="unignore":
+            db.execute("DELETE FROM ignored_faces WHERE face_id=?", (face_id,))
+            return {"ok":True}
+        if db.execute("SELECT 1 FROM ignored_faces WHERE face_id=?", (face_id,)).fetchone():
+            return {"ok":True}
+    if not row or row[0]!=source_person_id or decision=="unignore" or not _rank(db,person_id,face_id)[0]:
         raise ValueError("This suggestion has changed. Review the current suggestions.")
-    if decision=="dismiss":
+    if decision=="ignore":
+        db.execute("INSERT INTO ignored_faces VALUES(?)", (face_id,))
+    elif decision=="dismiss":
         db.execute("INSERT INTO face_dismissals VALUES(?,?)",(person_id,face_id))
     else:
         confirm_faces(db, person_id, [(face_id, source_person_id)])

@@ -1,5 +1,13 @@
 # Stillroom 1.5 for Windows
 
+## Suggestion review in 1.5.2
+
+The Windows desktop suite reviews a photo with two detected faces. One face is a possible match for two named people. Clicking **Ignore this face** removes it from both reviews. **Undo** makes it available again. A second ignore persists after restarting. The other face in the photo and another photo from the same unnamed group remain available, and the original file retains its exact bytes.
+
+The review opens on **Strong matches** even when only weaker matches exist. A bulk acceptance scenario assigns 106 strong matches and leaves the weaker match for individual review. An engine test also keeps a strong match out of bulk acceptance when another face in the same photo could be that person. [Suggestion controls](screenshots/suggestion-controls-1.5.2.png)
+
+On 27 November 2026 the installed 1.5.2 release passed all 43 desktop check groups and Svelte reported zero errors and warnings. The engine passed 53 tests and 18 subtests. After upgrading from 1.5.1, a comparison with the verified pre-upgrade backup found identical rows across 25 catalogue tables and views, including album membership and past face decisions.
+
 ## Group naming in 1.5.1
 
 The desktop regression opens an unnamed group from its card or profile, saves a new name, then checks the remaining naming queue. It also assigns groups to an existing person by clicking a suggestion and by typing the same name. In each case the next visible **Name group** button receives keyboard focus. After the final group, focus moves to the **People** heading.

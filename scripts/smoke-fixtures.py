@@ -33,6 +33,22 @@ def make_face_review(destination):
             ImageEnhance.Contrast(photo).enhance(contrast).save(path, quality=88)
 
 
+def make_ambiguous_faces(destination):
+    """Two identical reference portraits deliberately tie for every candidate."""
+    portraits = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "faces"
+    first, pair, later = (Path(destination) / folder for folder in ("References", "Pair", "Later"))
+    for folder in (first, pair, later):
+        folder.mkdir(parents=True)
+    for name in ("first-reference.jpg", "second-reference.jpg"):
+        shutil.copyfile(portraits / "indoors.jpg", first / name)
+    canvas = Image.new("RGB", (640, 320))
+    for i, name in enumerate(("indoors.jpg", "outdoors.jpg")):
+        with Image.open(portraits / name) as portrait:
+            canvas.paste(portrait.convert("RGB").resize((320, 320)), (i * 320, 0))
+    canvas.save(pair / "two-faces.jpg", quality=94)
+    shutil.copyfile(portraits / "outdoors.jpg", later / "another-frame.jpg")
+
+
 def main(destination):
     source = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
     destination = Path(destination)
@@ -69,5 +85,7 @@ def main(destination):
 if __name__ == "__main__":
     if sys.argv[1] == "--face-review":
         make_face_review(sys.argv[2])
+    elif sys.argv[1] == "--ambiguous-faces":
+        make_ambiguous_faces(sys.argv[2])
     else:
         main(sys.argv[1])

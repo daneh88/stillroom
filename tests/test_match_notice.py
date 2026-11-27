@@ -70,17 +70,21 @@ class MatchNoticeTests(unittest.TestCase):
         for pid in (self.alex,self.robin):
             page = faces.find_suggestions(self.db,pid,100)
             expected.update((pid,i["faceId"]) for i in page["items"])
-        self.assertEqual(expected,{(self.alex,shared),(self.robin,shared),(self.robin,rival)})
+        self.assertEqual(expected,{(self.robin,rival)})
+        for pid in (self.alex,self.robin):
+            weak = faces.find_suggestions(self.db,pid,100,strength="weaker")
+            self.assertIn(shared,[item["faceId"] for item in weak["items"]])
         self.assertEqual(set(match_notice._candidate_pairs(self.db)),expected)
         self.assertEqual(match_notice.summary(self.db),{
-            "totalNew":3,"totalPending":3,"people":[
-                {"id":self.alex,"newCount":1,"count":1},{"id":self.robin,"newCount":2,"count":2}]})
+            "totalNew":1,"totalPending":1,"people":[
+                {"id":self.robin,"newCount":1,"count":1}]})
         self.assertEqual(match_notice.mark_seen(self.db,self.alex,[rival,rejected,unavailable]),
                          {"ok":True,"marked":0})
 
     def test_partial_page_seen_per_person_reopen_and_import(self):
         for _ in range(105):
-            self.face(self.unknown,vector((0,1),(1,1)))
+            self.face(self.unknown,vector((0,1),(1,.7)))
+            self.face(self.unknown,vector((0,.3),(1,1)))
         page = faces.find_suggestions(self.db,self.alex,100)["items"]
         displayed = [i["faceId"] for i in page]
         self.assertEqual(len(displayed),100)
@@ -95,9 +99,9 @@ class MatchNoticeTests(unittest.TestCase):
             "totalNew":111,"totalPending":211,"people":[
                 {"id":self.alex,"newCount":6,"count":106},{"id":self.robin,"newCount":105,"count":105}]})
         faces.review_suggestion(self.db,self.alex,displayed[0],self.unknown,"confirm")
-        # The confirmed example makes Alex the clear winner for the other copies.
-        self.assertEqual(match_notice.summary(self.db),{"totalNew":6,"totalPending":105,
-            "people":[{"id":self.alex,"newCount":6,"count":105}]})
+        # Each review affects only the named person and face in that decision.
+        self.assertEqual(match_notice.summary(self.db),{"totalNew":111,"totalPending":210,
+            "people":[{"id":self.alex,"newCount":6,"count":105},{"id":self.robin,"newCount":105,"count":105}]})
 
     def test_reads_writes_merge_and_cascade(self):
         candidate = self.face(self.unknown,vector((0,1),(3,1)))

@@ -65,7 +65,7 @@ class FaceReview(unittest.TestCase):
         automatic, owner = self.import_vector(vector(1,6,.68))
         self.assertEqual(owner,target)
         self.assertFalse(self.db.execute("SELECT 1 FROM face_examples WHERE face_id=?",(automatic,)).fetchone())
-        page = faces.find_suggestions(self.db,target,16)
+        page = faces.find_suggestions(self.db,target,16,strength="weaker")
         self.assertEqual((page["exampleCount"],page["total"]), (3,1))
         self.assertEqual(page["items"][0]["faceId"],candidate)
         self.assertEqual(page["items"][0]["sourcePersonId"],source)
@@ -75,7 +75,7 @@ class FaceReview(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(faces.review_suggestion(self.db,target,candidate,source,"confirm"),{"ok":True})
         self.assertEqual(self.db.execute("SELECT person_id FROM faces WHERE id=?",(unrelated,)).fetchone()[0],source)
-        self.assertEqual(faces.find_suggestions(self.db,target,16)["exampleCount"],4)
+        self.assertEqual(faces.find_suggestions(self.db,target,16,strength="weaker")["exampleCount"],4)
         _, later_owner = self.import_vector(vector(4,5,.82))
         self.assertEqual(later_owner,target,"Only the newly confirmed example resembles this import.")
         _, drift = self.import_vector(vector(6))
@@ -92,13 +92,13 @@ class FaceReview(unittest.TestCase):
         photo = self.db.execute("INSERT INTO photos DEFAULT VALUES").lastrowid
         self.face(target,vector(0),photo)
         self.face(source,vector(0,3,.49),photo)
-        self.assertEqual({i["faceId"] for i in faces.find_suggestions(self.db,target,16)["items"]},{candidate,duplicate})
+        self.assertEqual({i["faceId"] for i in faces.find_suggestions(self.db,target,16,strength="weaker")["items"]},{candidate,duplicate})
         with self.db:
             faces.review_suggestion(self.db,target,candidate,source,"dismiss")
         self.db.close()
         self.db = self.connect()
         faces.init_schema(self.db)
-        self.assertEqual(faces.find_suggestions(self.db,target,16)["total"],0)
+        self.assertEqual(faces.find_suggestions(self.db,target,16,strength="weaker")["total"],0)
         faces.review_suggestion(self.db,target,candidate,source,"dismiss")
         with self.assertRaisesRegex(ValueError,"changed"):
             faces.review_suggestion(self.db,target,candidate,source,"confirm")
@@ -110,7 +110,7 @@ class FaceReview(unittest.TestCase):
         faces.name_person(self.db,moved,"Someone else")
         with self.assertRaisesRegex(ValueError,"changed"):
             faces.review_suggestion(self.db,target,eligible,moved,"confirm")
-        self.assertFalse(faces.find_suggestions(self.db,target,16)["items"])
+        self.assertFalse(faces.find_suggestions(self.db,target,16,strength="weaker")["items"])
 
     def test_upgrade_seeds_once_and_cache_observes_removals_and_manual_corrections(self):
         target, source = self.group(), self.group()
@@ -170,12 +170,12 @@ class FaceReview(unittest.TestCase):
         declined = self.face(source,vector(1,3,.46))
         faces.review_suggestion(self.db,alternate,declined,source,"dismiss")
         faces.merge_people(self.db,alternate,target)
-        self.assertFalse(faces.find_suggestions(self.db,target,16)["items"])
+        self.assertFalse(faces.find_suggestions(self.db,target,16,strength="weaker")["items"])
         self.assertEqual(self.db.execute("SELECT person_id FROM face_dismissals WHERE face_id=?",
                                         (declined,)).fetchone()[0],target)
         _, uncertain = self.import_vector(vector(0,2,np.sqrt(.5)))
         self.assertNotIn(uncertain,(target,sibling))
         # A child and sibling are both plausible here. Only review can add
         # that face to a named group.
-        self.assertEqual(faces.find_suggestions(self.db,target,16)["total"],1)
-        self.assertEqual(faces.find_suggestions(self.db,sibling,16)["total"],1)
+        self.assertEqual(faces.find_suggestions(self.db,target,16,strength="weaker")["total"],1)
+        self.assertEqual(faces.find_suggestions(self.db,sibling,16,strength="weaker")["total"],1)

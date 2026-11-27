@@ -26,8 +26,8 @@ class PeopleReviewTests(unittest.TestCase):
         self.target = self.group()
         self.face(self.target,1.0)
         self.source = self.group()
-        self.first = self.face(self.source,.44)
-        self.second = self.face(self.source,.46)
+        self.first = self.face(self.source,.64)
+        self.second = self.face(self.source,.66)
         self.db.commit()
         self.call("name_person",id=self.target,name="Robin")
 
@@ -84,7 +84,7 @@ class PeopleReviewTests(unittest.TestCase):
         _,embedding,*box = self.db.execute("SELECT id,embedding,x,y,w,h FROM faces WHERE id=?",(self.first,)).fetchone()
         self.db.execute("INSERT INTO face_scans VALUES(?,?)",(photo,"test-face"))
         shutil.copyfile(ROOT/"tests/fixtures/faces/indoors.jpg",engine.crop_dir/f"{self.first}.jpg")
-        copy = self.face(self.source,.44)
+        copy = self.face(self.source,.64)
         copy_photo = self.photo(copy)
         self.db.execute("DELETE FROM faces WHERE id=?",(copy,))
         self.assertTrue(engine.copy_cached(self.db,copy_photo,"test-face"))
@@ -92,6 +92,76 @@ class PeopleReviewTests(unittest.TestCase):
         profiles = engine.named_profiles(self.db)
         reps = faces.face_matching.unnamed_representatives(self.db,99999)
         self.assertEqual(faces.face_matching.match_import(self.db,np.frombuffer(embedding,dtype="<f4"),profiles,reps,set(),99999),self.source)
+
+    def test_ignore_and_undo_are_global_across_tiers_but_scoped_to_one_detection(self):
+        other = self.group()
+        self.face(other,1)
+        self.db.commit()
+        self.call("name_person",id=other,name="Casey")
+        def ids(person, strength):
+            return [item["faceId"] for item in self.call("face_suggestions",id=person,strength=strength)["items"]]
+        for person in (self.target,other):
+            self.assertEqual(ids(person,"strong"),[])
+            self.assertCountEqual(ids(person,"weaker"),[self.first,self.second])
+        original = self.photo(self.first)
+        sibling = self.face(self.source,.64)
+        self.db.execute("UPDATE faces SET photo_id=? WHERE id=?",(original,sibling))
+        self.db.commit()
+        def review(decision):
+            return self.call("review_face_suggestion",id=self.target,faceId=self.first,
+                             sourcePersonId=self.source,decision=decision)
+        self.assertEqual(review("ignore"),{"ok":True})
+        self.assertEqual(review("ignore"),{"ok":True})
+        self.restart()
+        for person in (self.target,other):
+            self.assertCountEqual(ids(person,"weaker"),[sibling,self.second])
+        self.assertEqual([item["faceId"] for item in self.call("photo_people",id=original)],[sibling])
+        group = next(p for p in self.call("people") if p["id"]==self.source)
+        self.assertNotEqual(group["faceId"],self.first)
+        with self.assertRaisesRegex(ValueError,"changed"):
+            review("confirm")
+        with self.assertRaisesRegex(ValueError,"changed"):
+            self.call("review_face_suggestion",id=other,faceId=self.first,sourcePersonId=other,decision="unignore")
+        self.assertEqual(review("unignore"),{"ok":True})
+        self.assertEqual(review("unignore"),{"ok":True})
+        for person in (self.target,other):
+            self.assertCountEqual(ids(person,"weaker"),[self.first,self.second,sibling])
+        review("ignore")
+        for fid in (self.second,sibling):
+            self.call("review_face_suggestion",id=other,faceId=fid,sourcePersonId=self.source,decision="ignore")
+        self.assertNotIn(self.source,[g["id"] for g in self.call("people")])
+        self.assertEqual(self.call("status")["people"],2)
+        self.assertEqual(self.call("hidden_people"),[])
+        self.assertTrue(Path(self.call("photos")["items"][0]["path"]).is_file())
+        engine = faces.FaceEngine(ROOT/"engine/models",self.data)
+        self.db.execute("INSERT INTO face_scans VALUES(?,?)",(original,"same-bytes"))
+        self.assertTrue(engine.copy_cached(self.db,original,"same-bytes"))
+        self.assertEqual(self.call("photo_people",id=original),[])
+
+    def test_ignored_strong_face_cannot_pass_stale_bulk_or_inherit_album_and_examples(self):
+        preview = self.call("preview_match_batch",id=self.target)
+        self.assertEqual(preview["count"],2)
+        self.call("review_face_suggestion",id=self.target,faceId=self.first,sourcePersonId=self.source,decision="ignore")
+        page = self.call("face_suggestions",id=self.target)
+        self.assertEqual((page["strongTotal"],page["weakerTotal"],page["total"]),(1,0,1))
+        self.assertEqual(self.call("match_suggestion_summary")["totalPending"],1)
+        self.assertEqual(self.call("accept_match_batch",id=self.target,token=preview["token"]),{"accepted":1,"skipped":1})
+        third = self.face(self.source,.42)
+        self.db.commit()
+        self.call("name_person",id=self.source,name="Jamie")
+        self.assertEqual(self.call("face_suggestions",id=self.source)["exampleCount"],1)
+        self.assertEqual(self.call("photos",person=self.source)["total"],1)
+        for query in ("Jamie","Ja"):
+            self.assertEqual(self.call("photos",query=query)["total"],1)
+        self.assertFalse(self.call("photo_people",id=self.photo(self.first)))
+        self.assertEqual(self.call("person_faces",id=self.source),[{"id":third,"photoId":self.photo(third)}])
+        with self.assertRaisesRegex(ValueError,"changed"):
+            self.call("review_face_suggestion",id=self.target,faceId=self.first,sourcePersonId=self.source,decision="unignore")
+        self.call("merge_people",sourceId=self.source,targetId=self.target)
+        self.assertEqual(self.call("photos",person=self.target)["total"],3)
+        album = self.call("create_album",name="Family",personIds=[self.target])["id"]
+        self.assertEqual(self.call("photos",album=album)["total"],3)
+        self.assertFalse(self.db.execute("SELECT 1 FROM face_examples WHERE face_id=?",(self.first,)).fetchone())
 
     def test_history_survives_restart_and_excludes_later_correction(self):
         preview = self.call("preview_match_batch",id=self.target)

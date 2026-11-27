@@ -1,6 +1,4 @@
 """Persistent read state for the candidates on each person's review screen."""
-import numpy as np
-
 import face_matching
 
 
@@ -19,32 +17,8 @@ def merge_person(db, source_id, target_id):
 
 def _candidate_pairs(db, face_ids=None):
     profiles = face_matching.NamedProfiles(db)
-    if not profiles.ids:
-        return
-    occupied = {tuple(row) for row in db.execute("""SELECT f.photo_id,f.person_id FROM faces f
-        JOIN people p ON p.id=f.person_id WHERE p.name<>''""")}
-    dismissed = {tuple(row) for row in db.execute("""SELECT d.person_id,f.embedding FROM face_dismissals d
-        JOIN faces f ON f.id=d.face_id""")}
-    query = """SELECT f.id,f.photo_id,f.embedding FROM faces f
-        JOIN people p ON p.id=f.person_id JOIN photos ph ON ph.id=f.photo_id
-        WHERE p.name='' AND ph.available=1 AND length(f.embedding)>0
-        AND NOT EXISTS(SELECT 1 FROM hidden_people h WHERE h.person_id=p.id)"""
-    params = () if face_ids is None else face_ids
-    if face_ids is not None:
-        query += " AND f.id IN (" + ",".join("?" for _ in face_ids) + ")"
-    cursor = db.execute(query, params)
-    while rows := cursor.fetchmany(128):
-        vectors = np.asarray([np.frombuffer(row[2],dtype="<f4") for row in rows])
-        scores = np.maximum.reduceat(vectors @ profiles.vectors.T, profiles.offsets, axis=1)
-        # Compare with the best named identity. For the leading identity its
-        # own score always passes; for all others this is their strongest rival.
-        eligible = ((scores >= face_matching.REVIEW_SIMILARITY) &
-                    (scores + face_matching.MIN_LEAD >= scores.max(axis=1,keepdims=True)))
-        for row_index, person_index in zip(*np.nonzero(eligible)):
-            face_id, photo_id, embedding = rows[row_index]
-            person_id = profiles.ids[person_index]
-            if (photo_id,person_id) not in occupied and (person_id,embedding) not in dismissed:
-                yield person_id, face_id
+    for candidate in face_matching.review_candidates(db,profiles,face_ids=face_ids):
+        yield candidate.person,candidate.row[0]
 
 
 def summary(db):

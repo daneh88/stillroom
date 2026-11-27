@@ -87,7 +87,7 @@ def undo(db, batch, face_id=None):
 def photo_faces(db, photo_id):
     return [dict(faceId=f,personId=p,name=n,hidden=bool(h),manual=m,box=[x,y,w,height])
             for f,p,n,h,m,x,y,w,height in db.execute("""SELECT f.id,p.id,p.name,h.person_id,
-              length(f.embedding)=0,f.x,f.y,f.w,f.h FROM faces f JOIN people p ON p.id=f.person_id
+              length(f.embedding)=0,f.x,f.y,f.w,f.h FROM unignored_faces f JOIN people p ON p.id=f.person_id
               LEFT JOIN hidden_people h ON h.person_id=p.id WHERE f.photo_id=? ORDER BY f.x,f.y,f.id""",(photo_id,))]
 
 
@@ -109,7 +109,7 @@ def named_target(db, params):
 
 
 def correct_face(db, p):
-    row = db.execute("""SELECT f.person_id,g.name,length(f.embedding) FROM faces f
+    row = db.execute("""SELECT f.person_id,g.name,length(f.embedding) FROM unignored_faces f
         JOIN people g ON g.id=f.person_id WHERE f.id=? AND f.photo_id=?""",(p["faceId"],p["id"])).fetchone()
     if not row or row[0]!=p["sourceId"]:
         raise ValueError("This face has changed. Open it again to choose a name.")
@@ -125,7 +125,7 @@ def correct_face(db, p):
     target = named_target(db,p)
     if target==row[0]:
         return {"ok":True}
-    if db.execute("SELECT 1 FROM faces WHERE photo_id=? AND person_id=?",(p["id"],target)).fetchone():
+    if db.execute("SELECT 1 FROM unignored_faces WHERE photo_id=? AND person_id=?",(p["id"],target)).fetchone():
         raise ValueError("That person is already tagged in this photo.")
     if row[1] and row[2]:
         db.execute("INSERT OR IGNORE INTO face_dismissals VALUES(?,?)",(row[0],face))
@@ -148,7 +148,7 @@ def manual_face(db, app, p):
             any(type(v) not in (float,int) or not math.isfinite(v) or v<0 for v in box) or
             min(box[2:])<=0 or box[0]+box[2]>1.000001 or box[1]+box[3]>1.000001):
         raise ValueError("Select the face within the photo.")
-    existing = list(db.execute("SELECT person_id,x,y,w,h FROM faces WHERE photo_id=?",(photo["id"],)))
+    existing = list(db.execute("SELECT person_id,x,y,w,h FROM unignored_faces WHERE photo_id=?",(photo["id"],)))
     target = named_target(db,p)
     if any(row[0]==target for row in existing):
         raise ValueError("That person is already tagged in this photo.")

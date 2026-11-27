@@ -78,6 +78,8 @@ const METHODS: &[&str] = &[
     "place_search",
     "set_location",
     "map_labels",
+    "memories",
+    "hide_memory",
 ];
 
 struct Process {

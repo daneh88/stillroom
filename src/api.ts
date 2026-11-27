@@ -40,3 +40,11 @@ export function explain(error:unknown){return error instanceof Error?error.messa
 export const num=(n:number)=>n.toLocaleString('en-GB');
 export const countLabel=(n:number,word:string,plural=word+'s')=>num(n)+' '+(n===1?word:plural);
 export const matchLabel=(n:number)=>num(n)+(n===1?' match':' matches');
+export interface MemoryCard {key:string;kind:'on-this-day'|'over-the-years'|'people'|'trip'|'year';title:string;subtitle:string;coverId:number;photoIds:number[];count:number;dateFrom:string;dateTo:string}
+export interface MemoriesResult {today:string;strip:MemoryCard[];groups:{title:string;cards:MemoryCard[]}[]}
+/** The local calendar day, so memories follow the owner's clock. Tests may pin it. */
+export function today(){
+ const pinned=(window as unknown as {__stillroomToday?:string}).__stillroomToday;
+ if(pinned)return pinned;
+ const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}

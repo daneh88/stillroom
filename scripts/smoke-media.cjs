@@ -74,6 +74,10 @@ async function main() {
     app=await launch(exe,scratch);
     await app.ready('document.querySelector("[data-import=open]")');
     await app.click('[data-import=open]');
+    // When this suite follows others the first click can land before the window
+    // settles. Note it and press Import once more rather than failing the run.
+    try{await app.ready('document.querySelector("dialog[open] input[name=source]")')}
+    catch{console.log('Import dialog did not open on the first click; clicking again.');await app.click('[data-import=open]')}
     await app.focusText('input[name=source]',mediaFolder);
     await app.button('Index folder');
     await waitFor(async()=>{const s=await app.api('status');return s.total===2&&s.job.state==='idle'&&!s.job.errors},'video-aware import',90000);

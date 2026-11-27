@@ -26,7 +26,8 @@ MUTATIONS = {
     "split_face": ("people","match_notice"), "review_face_suggestion": ("people","match_notice"),
     "accept_match_batch": ("people","match_notice"),
     "mark_match_suggestions_seen": ("match_notice",),
-    "set_location": ("places","photos"),
+    "set_location": ("places","photos","memories"),
+    "hide_memory": ("memories",),
     "create_album": ("albums",), "update_album": ("albums",), "delete_album": ("albums",),
     "album_add": ("albums",), "album_remove": ("albums",),
 }

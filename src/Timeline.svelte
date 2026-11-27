@@ -6,6 +6,9 @@
  import Modal from './Modal.svelte';
  import Segmented from './Segmented.svelte';
  import LocationPicker from './LocationPicker.svelte';
+ import MemoryStrip from './MemoryStrip.svelte';
+ import MemoryViewer from './MemoryViewer.svelte';
+ import {today,type MemoriesResult,type MemoryCard} from './api';
  import TimelineFilters from './TimelineFilters.svelte';
 
  export let query='',order:'oldest'|'newest'='newest',revision=0,emptyTitle='No photos found',emptyText='';
@@ -111,6 +114,13 @@
   catch(e){warn(e)}finally{editing=false}
  }
  let locating=false;
+ // Memories lead the full library view, as in a family album opened at today's date.
+ let memoryCards:MemoryCard[]=[],playing:MemoryCard|undefined,memoryVersion=0;
+ async function loadMemories(_:number){try{memoryCards=(await call<MemoriesResult>('memories',{today:today()})).strip}catch{memoryCards=[]}}
+ $: loadMemories(revision+memoryVersion);
+ $: showMemories=collection==='library'&&!query&&!ruleCount(rule)&&memoryCards.length>0;
+ // The strip changes where the grid starts, so measure again once it is drawn.
+ $: if(showMemories!==undefined)tick().then(measure);
  function located(message:string){locating=false;notice=message;selected=new Set();selecting=false}
  // Thumbnails fade in once decoded instead of popping in.
  function loaded(event:Event){(event.currentTarget as HTMLImageElement).classList.add('loaded')}
@@ -118,6 +128,7 @@
  onDestroy(()=>{alive=false;serial++;clearTimeout(timer);cancelAnimationFrame(frame)});
 </script>
 <svelte:window on:scroll={measure} on:resize={measure}/>
+{#if showMemories}<section class="timeline-memories" aria-label="Memories"><MemoryStrip cards={memoryCards} open={c=>playing=c}/></section>{/if}
 <div class="timeline-tools">
  <Segmented label="Timeline collection" value={collection} change={v=>collection=v as typeof collection} options={[{value:'library',label:'All photos'},{value:'favourites',label:'Favourites'},{value:'archive',label:'Archive'}]}/>
  <div class="tool-actions">
@@ -199,8 +210,10 @@
 {/if}
 {#if locating}<LocationPicker photoIds={[...selected]} close={()=>locating=false} saved={located}/>{/if}
 
+{#if playing}<MemoryViewer memory={playing} {inspect} close={()=>playing=undefined} hidden={()=>memoryVersion++}/>{/if}
 <style>
  .timeline-tools,.tool-actions,.layout-settings,.selection-bar,.date-rail{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+ .timeline-memories{margin:-6px 0 26px}
  .timeline-tools{justify-content:space-between;gap:12px;margin-bottom:12px}
  .layout-settings,.selection-bar{padding:12px 14px;background:var(--raised);border:1px solid var(--line);box-shadow:var(--shadow-2);margin-bottom:14px;gap:12px 22px;animation:drop var(--t-med) var(--ease-out)}
  @keyframes drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}

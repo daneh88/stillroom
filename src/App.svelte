@@ -7,13 +7,13 @@
  import Timeline from './Timeline.svelte';
  import Albums from './Albums.svelte';
  import {call,explain,num,countLabel,type View,type Focus,type PhotoRef,type Library,type Root,type SuggestionSummary} from './api';
- import Icon from './Icon.svelte';import Gallery from './Gallery.svelte';import Import from './Import.svelte';import People from './People.svelte';import Folders from './Folders.svelte';import Duplicates from './Duplicates.svelte';import Lightbox from './Lightbox.svelte';import Modal from './Modal.svelte';import Places from './Places.svelte';
- const views:View[]=['timeline','albums','people','places','tags','folders','duplicates'];
+ import Icon from './Icon.svelte';import Gallery from './Gallery.svelte';import Import from './Import.svelte';import People from './People.svelte';import Folders from './Folders.svelte';import Duplicates from './Duplicates.svelte';import Lightbox from './Lightbox.svelte';import Modal from './Modal.svelte';import Places from './Places.svelte';import Memories from './Memories.svelte';
+ const views:View[]=['timeline','memories','albums','people','places','tags','folders','duplicates'];
  const title=(v:string)=>v.charAt(0).toUpperCase()+v.slice(1);
  let view:View='timeline',library:Library|undefined,error='',query='',selectedTag='',order:'newest'|'oldest'='newest',showImport=false,showLibrary=false,search:HTMLInputElement,preview=0,items:PhotoRef[]=[],starting=true,jobBusy=false,refreshing=false,alive=true;
- const dataDomains=['photos','people','tags','folders','duplicates','albums','timeline','places'] as const;
+ const dataDomains=['photos','people','tags','folders','duplicates','albums','timeline','places','memories'] as const;
  type Domain=typeof dataDomains[number];
- let revisions:Record<Domain,number>={photos:0,people:0,tags:0,folders:0,duplicates:0,albums:0,timeline:0,places:0};
+ let revisions:Record<Domain,number>={photos:0,people:0,tags:0,folders:0,duplicates:0,albums:0,timeline:0,places:0,memories:0};
  let mapFocus:Focus|undefined;
  const dirty=new Set<string>();
  let eventTimer:ReturnType<typeof setTimeout>|undefined;
@@ -96,9 +96,10 @@
   {#if !library.total&&!sourceCount&&!query}
    <section class="welcome"><div class="welcome-copy"><h2>Bring your photos<br/>into Stillroom.</h2><p>Choose a folder on your PC to start your timeline. Keep your files where they are, or organise copies by date.</p><button class="primary-btn" on:click={openImport}><Icon name="folders" size={16}/>Choose a folder</button></div>
    <div class="prints" aria-hidden="true"><div class="print back"><img src="/welcome/fern.webp" alt=""/></div><div class="print middle"><img src="/welcome/sailing.webp" alt=""/></div><div class="print front"><img src="/welcome/coast.webp" alt=""/></div></div></section>
-  {:else}<Timeline {query} {order} revision={revisions.photos+revisions.tags+revisions.people+revisions.timeline} {inspect} {warn} emptyTitle={query?'No matching photos':running?'Indexing your photos':'No photos found'} emptyText={query?'Try a filename, folder path, tag or person’s name.':running?'Photos appear as the scan progresses.':'Add a folder containing supported images, or rescan your sources.'}/>{/if}
+  {:else}<Timeline {query} {order} revision={revisions.photos+revisions.tags+revisions.people+revisions.timeline+revisions.memories+revisions.places} {inspect} {warn} emptyTitle={query?'No matching photos':running?'Indexing your photos':'No photos found'} emptyText={query?'Try a filename, folder path, tag or person’s name.':running?'Photos appear as the scan progresses.':'Add a folder containing supported images, or rescan your sources.'}/>{/if}
  {:else if view==='albums'}<Albums revision={revisions.albums+revisions.people+revisions.photos+revisions.tags} peopleRevision={revisions.people} {inspect} {warn}/>
  {:else if view==='people'}<People revision={revisions.people+revisions.photos} {suggestions} {inspect} {warn}/>
+ {:else if view==='memories'}<Memories revision={revisions.memories+revisions.photos+revisions.people+revisions.timeline+revisions.places} {inspect} {warn}/>
  {:else if view==='places'}{#key mapFocus}<Places revision={revisions.places+revisions.photos+revisions.timeline} focus={mapFocus} {inspect} {warn}/>{/key}
  {:else if view==='tags'}<Tags bind:selected={selectedTag} revision={revisions.tags+revisions.photos} {inspect} {warn}/>
  {:else if view==='folders'}<Folders revision={revisions.folders+revisions.photos} roots={library.roots} {inspect} {warn} add={openImport}/>

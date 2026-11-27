@@ -162,8 +162,14 @@ class Gazetteer:
                 distance = _haversine(lat, lon, self.lats[idx], self.lons[idx])
                 # Larger towns win over a nearby hamlet: central London is "London",
                 # but a photo in a village 20 km from a city keeps the village's name.
-                weight = 1 + np.log10(np.maximum(self.population[idx], 1000) / 1000)
+                population = self.population[idx]
+                weight = 1 + np.log10(np.maximum(population, 1000) / 1000)
                 choice = int(np.argmin(np.where(distance <= NEARBY_KM, distance / weight, np.inf)))
+                # Inside a big city's built-up area, name the city rather than a district
+                # listed as its own place (Baixa in Lisbon, the City of London).
+                urban = (population >= 100000) & (distance <= 2.5 * (np.maximum(population, 1) / 100000) ** 0.4)
+                if urban.any():
+                    choice = int(np.argmax(np.where(urban, population, -1)))
                 near = bool(distance[choice] <= NEARBY_KM)
                 best = int(idx[choice if near else int(np.argmin(distance))])
                 return {"town": self.names[best] if near else "", "region": self.regions[best],

@@ -42,7 +42,7 @@
   <div class="picker-map"><WorldMap points={[]} {cities} {focus} {pick} marker={chosen} label="Click to choose where these photos were taken"/></div>
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   <div class="modal-actions">
-   <span class="chosen">{#if chosen}<Icon name="pin" size={15}/>{chosen.label}{:else}No place chosen{/if}</span>
+   <span class="picked-place">{#if chosen}<Icon name="pin" size={15}/>{chosen.label}{:else}No place chosen{/if}</span>
    <button class="soft-btn" disabled={busy} on:click={()=>save(true)}>Remove location</button>
    <button class="primary-btn" disabled={busy||!chosen} on:click={()=>save()}>{busy?'Saving…':'Save location'}</button>
   </div>
@@ -55,5 +55,5 @@
  .picker-results button{display:flex;align-items:center;gap:8px;padding:8px;border:0;border-radius:var(--r-sm);background:none;text-align:left;color:var(--ink)}
  .picker-results button:hover{background:var(--hover)}
  .picker-map{height:min(52vh,460px)}
- .chosen{display:flex;align-items:center;gap:6px;margin-right:auto;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .picked-place{display:flex;align-items:center;gap:6px;margin-right:auto;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>

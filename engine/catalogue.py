@@ -14,6 +14,7 @@ import storage
 import text_index
 import derivatives
 import places
+import memories
 import people_review
 import media
 import phone_transfer
@@ -243,6 +244,7 @@ class Catalogue:
             self.text_index=text_index.TextIndex(self,db)
             self.derivatives=derivatives.Upgrade(self)
             db.executescript(places.SCHEMA)
+            db.executescript(memories.SCHEMA)
             self.metadata=places.Backfill(self)
             previous = db.execute("SELECT value FROM settings WHERE key='semantic_version'").fetchone()
             if previous is None or previous[0] != tags.MODEL_VERSION:
@@ -437,6 +439,8 @@ class Catalogue:
             return self.transfers.start({"library_backup":"backup","library_restore":"restore","album_export":"export"}[method],p)
         if method in ("albums","create_album","update_album","delete_album","album_add","album_remove"):
             return albums.dispatch(db,method,p)
+        if method in memories.READS or method in memories.WRITES:
+            return memories.dispatch(db,method,p)
         if method in places.READS or method in places.WRITES:
             return places.dispatch(self,db,method,p)
         if method == "status": return self.status(db)

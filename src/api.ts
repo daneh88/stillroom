@@ -7,6 +7,8 @@ export interface Root {id:number;path:string;mode:'index'|'copy';destination?:st
 export interface Folder {path:string;count:number}
 export interface Album {id:number;name:string;count:number;coverId:number|null;personIds:number[]}
 export interface Person {id:number;name:string;faceId:number;count:number}
+export interface PersonSuggestions {id:number;newCount:number;count:number}
+export interface SuggestionSummary {totalNew:number;totalPending:number;people:PersonSuggestions[]}
 export interface Face {id:number;photoId:number}
 export interface Pair {a:Photo;b:Photo}
 export interface Job {state:'running'|'idle'|'paused'|'error';phase:string;done:number;total:number;errors:number;message:string}
@@ -29,3 +31,4 @@ export function dayLabel(iso:string,options:Intl.DateTimeFormatOptions={day:'num
 export function explain(error:unknown){return error instanceof Error?error.message:String(error||'The operation could not be completed.');}
 export const num=(n:number)=>n.toLocaleString('en-GB');
 export const countLabel=(n:number,word:string)=>num(n)+' '+word+(n===1?'':'s');
+export const matchLabel=(n:number)=>num(n)+(n===1?' match':' matches');

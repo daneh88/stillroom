@@ -1,14 +1,18 @@
 <script lang="ts">
- import {onDestroy} from 'svelte';
- import {call, countLabel, dayLabel, explain, media, type Inspect, type Person} from './api';
+ import {onDestroy,tick} from 'svelte';
+ import {call, countLabel, matchLabel, dayLabel, explain, media, type Inspect, type Person} from './api';
  import Icon from './Icon.svelte';
+ import Modal from './Modal.svelte';
 
  interface Candidate {faceId:number;photoId:number;sourcePersonId:number;name:string;captured:string}
  interface Suggestions {items:Candidate[];total:number;exampleCount:number}
+ interface Batch {id:number;token:string;count:number;conflicts:number}
  type Decision='confirm'|'dismiss';
 
  export let person:Person;
  export let revision:number;
+ export let newFirst=false;
+ export let unseenCount=0;
  export let inspect:Inspect;
  export let back:()=>void;
 
@@ -17,18 +21,32 @@
  let reading=false, queued=false, alive=true, generation=0;
  let saving:number|undefined, savingDecision:Decision|undefined;
  let readError='', decisionError='', notice='';
+ let batch:Batch|undefined, preparing=false, accepting=false;
+ const seen=new Set<number>();
+ $: busy=saving!==undefined||preparing||accepting;
+
+ async function markShown(page:Suggestions,started:number){
+   await tick();
+   if(!alive||result!==page||started!==generation)return;
+   const faceIds=page.items.map(item=>item.faceId).filter(id=>!seen.has(id));
+   if(faceIds.length){
+     await call('mark_match_suggestions_seen',{id:person.id,faceIds});
+     for(const id of faceIds)seen.add(id);
+   }
+ }
 
  async function refresh(){
    queued=true;
-   if(reading||saving!==undefined)return;
+   if(reading||saving!==undefined||accepting)return;
    reading=true;
    try{
-     while(alive&&queued&&saving===undefined){
+     while(alive&&queued&&saving===undefined&&!accepting){
        queued=false;
        const started=generation;
        try{
-         const next=await call<Suggestions>('face_suggestions',{id:person.id,limit});
-         if(alive&&started===generation){result=next;readError=''}
+         const order=newFirst?{newFirst:true,retainFaceIds:result?.items.map(item=>item.faceId)||[]}:{};
+         const next=await call<Suggestions>('face_suggestions',{id:person.id,limit,...order});
+         if(alive&&started===generation){result=next;readError='';await markShown(next,started)}
        }catch(reason){
          if(alive&&started===generation)readError=explain(reason);
        }
@@ -38,9 +56,10 @@
  // A revision arriving during a read schedules a follow-up without discarding
  // the first usable result. A completed decision invalidates older reads.
  $: if(revision>=0&&limit>0)void refresh();
+ function nextUnseen(){generation++;result=undefined;limit=batchSize;window.scrollTo(0,0)}
 
  async function review(candidate:Candidate, decision:Decision){
-   if(saving!==undefined)return;
+   if(saving!==undefined||preparing||batch||accepting)return;
    saving=candidate.faceId;savingDecision=decision;generation++;decisionError='';notice='';
    try{
      await call('review_face_suggestion',{id:person.id,faceId:candidate.faceId,
@@ -55,6 +74,29 @@
      saving=undefined;savingDecision=undefined;
      if(alive)void refresh();
    }
+ }
+ async function prepareBatch(){
+   if(preparing||batch||saving!==undefined||accepting)return;
+   preparing=true;decisionError='';notice='';
+   try{
+     const preview=await call<Batch>('preview_match_batch',{id:person.id});
+     if(alive)batch=preview;
+   }catch(reason){if(alive)decisionError=explain(reason)}
+   finally{preparing=false}
+ }
+ function cancelBatch(){if(!accepting)batch=undefined}
+ async function acceptBatch(){
+   if(!batch||!batch.count||accepting)return;
+   accepting=true;generation++;
+   const preview=batch;
+   try{
+     const receipt=await call<{accepted:number;skipped:number}>('accept_match_batch',{id:person.id,token:preview.token});
+     if(!alive)return;
+     notice='Accepted '+matchLabel(receipt.accepted)+' for '+person.name+'.';
+     if(receipt.skipped)notice+=' '+countLabel(receipt.skipped,'suggestion')+(receipt.skipped===1?' was':' were')+' skipped because the library changed.';
+     if(preview.conflicts)notice+=' Review the remaining faces individually.';
+   }catch(reason){if(alive)decisionError=explain(reason)}
+   finally{batch=undefined;accepting=false;if(alive)void refresh()}
  }
  onDestroy(()=>{alive=false});
 </script>
@@ -73,7 +115,9 @@
  {:else if result.total===0}
   <div class="empty-small match-empty"><Icon name="search" size={25}/><h2>No suggestions right now</h2><p>New imports or more examples of {person.name} can bring up other matches.</p></div>
  {:else}
-  <div class="group-heading"><h2>{countLabel(result.total,'suggestion')}</h2></div>
+  <div class="group-heading match-tools"><h2>{countLabel(result.total,'suggestion')}</h2>
+   <button class="primary-btn" data-accept-all disabled={busy} on:click={prepareBatch}><Icon name="check" size={15}/>{preparing?'Checking matches…':'Accept all'}</button>
+  </div>
   <div class="match-grid">
    {#each result.items as candidate (candidate.faceId)}
     <article class="match-card" data-face-id={candidate.faceId} data-photo-id={candidate.photoId}>
@@ -84,8 +128,8 @@
      <div class="match-card-body">
       <strong title={candidate.name}>{candidate.name}</strong><small>{dayLabel(candidate.captured)}</small>
       <div class="match-actions">
-       <button class="primary-btn" disabled={saving!==undefined} on:click={()=>review(candidate,'confirm')}><Icon name="check" size={14}/>{saving===candidate.faceId&&savingDecision==='confirm'?'Saving…':'Confirm'}</button>
-       <button class="soft-btn" disabled={saving!==undefined} on:click={()=>review(candidate,'dismiss')}>{saving===candidate.faceId&&savingDecision==='dismiss'?'Saving…':'Dismiss'}</button>
+       <button class="primary-btn" disabled={busy} on:click={()=>review(candidate,'confirm')}><Icon name="check" size={14}/>{saving===candidate.faceId&&savingDecision==='confirm'?'Saving…':'Confirm'}</button>
+       <button class="soft-btn" disabled={busy} on:click={()=>review(candidate,'dismiss')}>{saving===candidate.faceId&&savingDecision==='dismiss'?'Saving…':'Dismiss'}</button>
       </div>
      </div>
     </article>
@@ -93,15 +137,31 @@
   </div>
   {#if result.total>result.items.length}
    <div class="more"><small>Showing {result.items.length} of {result.total} suggestions.</small>
-    {#if limit<maximum}<button class="soft-btn" disabled={reading||saving!==undefined} on:click={()=>limit=Math.min(maximum,limit+batchSize)}>Show more suggestions</button>
+    {#if limit<maximum}<button class="soft-btn" disabled={reading||busy} on:click={()=>limit=Math.min(maximum,limit+batchSize)}>Show more suggestions</button>
+    {:else if newFirst&&unseenCount>0}<button class="soft-btn" disabled={reading||busy} on:click={nextUnseen}>Show next unseen suggestions</button>
     {:else}<small>Review faces to bring more suggestions into view.</small>{/if}
    </div>
   {/if}
  {/if}
 </section>
+{#if batch}
+ <Modal title="Accept suggested matches" close={cancelBatch}>
+  <div class="modal-body">
+   <header class="modal-heading"><h2>{batch.count?'Accept '+matchLabel(batch.count)+'?':'Review these faces individually'}</h2></header>
+   {#if batch.count}<p>Assign <strong>{matchLabel(batch.count)}</strong> to <strong>{person.name}</strong>. This includes suggestions across all pages. Each accepted face becomes an example for future matches.</p>{/if}
+   {#if batch.conflicts}<p>{countLabel(batch.conflicts,'suggested face')} {batch.conflicts===1?'shares a photo':'appear in photos'} with another possible match for {person.name}. Choose the correct face in each photo individually.</p>
+   {:else if !batch.count}<p>There are no remaining suggestions for {person.name}.</p>{/if}
+   <div class="modal-actions">
+    <button class="soft-btn" disabled={accepting} on:click={cancelBatch}>{batch.count?'Cancel':'Back to matches'}</button>
+    {#if batch.count}<button class="primary-btn" data-confirm-match-batch disabled={accepting} on:click={acceptBatch}>{accepting?'Accepting…':'Accept '+matchLabel(batch.count)}</button>{/if}
+   </div>
+  </div>
+ </Modal>
+{/if}
 
 <style>
  .match-heading{flex-wrap:wrap;gap:12px 24px}
+ .match-tools{justify-content:space-between;gap:12px;flex-wrap:wrap}
  .match-heading>div:first-child{min-width:0;overflow-wrap:anywhere}
  .match-person{display:flex;align-items:center;gap:10px;max-width:100%;padding:7px 12px 7px 7px;border:1px solid var(--line);border-radius:8px;background:var(--soft)}
  .match-person img{width:42px;height:42px;border-radius:6px;object-fit:cover}

@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import albums
 import faces
+import match_bulk
+import match_notice
 import media
 import tags
 
@@ -53,6 +55,11 @@ EXACT = """SELECT p.id a,q.id b FROM
 SIMILAR = """SELECT s.a,s.b FROM similar s JOIN photos p ON p.id=s.a AND p.available=1
  JOIN photos q ON q.id=s.b AND q.available=1 LEFT JOIN reviews r ON r.a=s.a AND r.b=s.b WHERE r.a IS NULL"""
 OK = {"ok": True}
+
+
+def transfer_person_rules(db, source_id, target_id):
+    albums.merge_person(db, source_id, target_id)
+    match_notice.merge_person(db, source_id, target_id)
 
 
 def setup_search(db):
@@ -174,6 +181,7 @@ class Catalogue:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
             faces.init_schema(db)
+            match_notice.init_schema(db)
             db.executescript(albums.SCHEMA)
             tags.init_schema(db)
             setup_search(db)
@@ -196,6 +204,7 @@ class Catalogue:
         self.stop = threading.Event()
         self.notify = on_change or (lambda *domains: None)
         self.bulk_plan = None
+        self.match_batches = match_bulk.MatchBatches()
         self.files_lock = threading.RLock()
         self.status_lock = threading.Lock()
         self.status_watch = sqlite3.connect(self.database,check_same_thread=False)
@@ -407,17 +416,33 @@ class Catalogue:
             return OK
         if method == "people": return faces.people(db)
         if method == "person_faces": return faces.person_faces(db,int(p["id"]))
+        if method == "match_suggestion_summary":
+            db.execute("BEGIN")
+            return match_notice.summary(db)
+        if method == "mark_match_suggestions_seen":
+            with self.files_lock:
+                db.execute("BEGIN IMMEDIATE")
+                return match_notice.mark_seen(db,p["id"],p["faceIds"])
+        if method == "preview_match_batch":
+            with self.files_lock:
+                db.execute("BEGIN")
+                return self.match_batches.preview(db,p["id"])
+        if method == "accept_match_batch":
+            with self.files_lock:
+                db.execute("BEGIN IMMEDIATE")
+                return self.match_batches.accept(db,p["id"],p["token"])
         if method == "face_suggestions":
             db.execute("BEGIN")
-            return faces.find_suggestions(db,p["id"],p.get("limit",24))
+            return faces.find_suggestions(db,p["id"],p.get("limit",24),new_first=p.get("newFirst",False),
+                                          retain_face_ids=p.get("retainFaceIds",[]))
         if method == "review_face_suggestion":
             with self.files_lock:
                 db.execute("BEGIN IMMEDIATE")
                 return faces.review_suggestion(db,p["id"],p["faceId"],p["sourcePersonId"],p["decision"])
         if method in ("name_person","merge_people","split_face"):
             with self.files_lock:
-                if method == "name_person": result = faces.name_person(db,int(p["id"]),p["name"],on_merge=albums.merge_person)
-                elif method == "merge_people": result = faces.merge_people(db,int(p["sourceId"]),int(p["targetId"]),on_merge=albums.merge_person)
+                if method == "name_person": result = faces.name_person(db,int(p["id"]),p["name"],on_merge=transfer_person_rules)
+                elif method == "merge_people": result = faces.merge_people(db,int(p["sourceId"]),int(p["targetId"]),on_merge=transfer_person_rules)
                 else: result = faces.split_face(db,int(p["faceId"]))
                 db.commit()
                 return result

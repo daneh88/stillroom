@@ -19,7 +19,11 @@ The frontend calls the Tauri command `api` with `{method,params}`. The Rust host
 | `bulk_exact_recycle` | `{token,limit?}` | `{done,total,processed,recycled,skipped,bytes,errors:string[]}` |
 | `people` | `{}` | `[{id,name,faceId,count}]`. An empty name indicates an unnamed group. |
 | `person_faces` | `{id}` | `[{id,photoId}]` |
-| `face_suggestions` | `{id,limit?}` | Ranked candidates for one named person, as `{items:[{faceId,photoId,sourcePersonId,name,captured}],total,exampleCount}`. Each item identifies a particular face in a photo. |
+| `face_suggestions` | `{id,limit?,newFirst?,retainFaceIds?}` | Ranked candidates for one named person, as `{items:[{faceId,photoId,sourcePersonId,name,captured}],total,exampleCount}`. Each item identifies a particular face in a photo. |
+| `match_suggestion_summary` | `{}` | `{totalNew,totalPending,people:[{id,newCount,count}]}` counts current suggestions per named person. |
+| `mark_match_suggestions_seen` | `{id,faceIds}` | `{ok:true,marked}` records which of up to 100 shown faces are still candidates for this person. |
+| `preview_match_batch` | `{id}` | `{token,id,count,conflicts}` freezes the eligible suggestions for one named person across all pages. |
+| `accept_match_batch` | `{id,token}` | `{accepted,skipped}` confirms the still-eligible members of the preview together. |
 | `review_face_suggestion` | `{id,faceId,sourcePersonId,decision}` | `{ok:true}`. Use `confirm` to assign that face to this person or `dismiss` to remember the decision for this person. The supplied source group lets the worker detect a stale review. |
 | `name_person` | `{id,name}` | `{ok:true,id}` returns the resulting person ID. Entering an existing unambiguous name merges the group into that person. An ambiguous existing name returns an error. |
 | `merge_people` | `{sourceId,targetId}` | `{ok:true}` |
@@ -40,6 +44,10 @@ Each source in `status.roots` has `id,path,mode,destination,lastError`. Job stat
 
 Confirmation moves a single face and adds an individual reference. Dismissals belong to the named person and the measured face. The successful mutation emits a people change, which also updates search and people-based albums. Clients can reissue the ranked query after either decision.
 
+The summary counts person–face pairs. A face that could belong to either of two people can appear in both reviews. Opening a review marks the displayed faces as seen for that person. Seen suggestions remain pending until the owner acts or the underlying match changes. Opening the People overview leaves this state intact. A client entering from a notification can pass `newFirst:true` to prioritise unseen suggestions and supply up to 100 currently displayed face IDs in `retainFaceIds` to keep eligible cards in place during live updates.
+
+A bulk preview counts eligible faces and separately reports the number of faces that need individual review because multiple candidates for that person share a photo. Acceptance checks the original face, photo, measurement, source group and eligibility again before applying any assignments. Each accepted face becomes a confirmed reference. Changed or unavailable candidates are skipped. Matches discovered after the preview require another decision. Tokens last an hour in the current worker and the last 16 previews are retained. Repeating a committed token within that window returns its original receipt.
+
 ## Albums
 
 Album names accept 1–200 characters after trimming. Each album has its own positive ID. Its members include the available photos explicitly added and the available photos containing any selected person. A photo with multiple matching faces appears once. The newest member supplies the cover, with higher photo IDs breaking capture-time ties. An empty album returns a null cover.
@@ -58,7 +66,7 @@ For progress updates, pass `limit:12` and reuse the same token until `done`. Tot
 
 ## Live updates and native commands
 
-The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags` and `albums`. Album views react to album edits, photo availability and people changes. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
+The desktop starts the worker with `--events`. Interleaved `library-changed` events carry `{revision,domains}`. The Rust host delivers these through Tauri. Revisions increase within a worker session. Domains are `status`, `photos`, `folders`, `duplicates`, `people`, `tags`, `albums` and `match_notice`. Album views react to album edits, photo availability and people changes. The People badge also responds to changes in review read state. The client subscribes before its initial status read. Committed changes are coalesced while work is active.
 
 The native folder picker returns an absolute directory path or null. `reveal_photo` opens the containing directory in Explorer using a catalogue photo ID. The local media protocol serves `thumb/{photoId}`, `preview/{photoId}` and `face/{faceId}`. Call `photo` to prepare a preview before displaying it.
 

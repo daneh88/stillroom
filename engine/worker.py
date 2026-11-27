@@ -13,8 +13,10 @@ MUTATIONS = {
     "pause": (), "resume": (), "rescan": (), "keep_both": ("duplicates",),
     "recycle": ("photos","folders","people","tags","duplicates"),
     "bulk_exact_recycle": ("photos","folders","people","tags","duplicates"),
-    "name_person": ("people",), "merge_people": ("people",), "split_face": ("people",),
-    "review_face_suggestion": ("people",),
+    "name_person": ("people","match_notice"), "merge_people": ("people","match_notice"),
+    "split_face": ("people","match_notice"), "review_face_suggestion": ("people","match_notice"),
+    "accept_match_batch": ("people","match_notice"),
+    "mark_match_suggestions_seen": ("match_notice",),
     "create_album": ("albums",), "update_album": ("albums",), "delete_album": ("albums",),
     "album_add": ("albums",), "album_remove": ("albums",),
 }
@@ -50,7 +52,7 @@ def main():
                 result = library.request(method,params)
                 if watcher and method in ("import","remove_root","rescan"):
                     watcher.refresh_sources()
-                if stream and method in MUTATIONS:
+                if stream and method in MUTATIONS and (method != "mark_match_suggestions_seen" or result["marked"]):
                     stream.mark(*MUTATIONS[method])
                 reply = {"id":request_id,"result":result}
             except Exception as error:

@@ -37,4 +37,6 @@ Version 1.2 adds albums. SQLite stores each album’s chosen people, manually ad
 
 Version 1.3 adds a review of unnamed faces from a named person’s page. Existing named groups provide the starting examples. Confirmed suggestions supply additional examples for future imports. [1.3 face matching and verification](VERIFICATION-1.3.md)
 
+Version 1.4 adds a live count of unseen suggested matches and a per-person bulk confirmation preview. Opening a review records which suggestions were shown. Accepting the preview saves eligible assignments together and updates people-based albums. [1.4 release verification](VERIFICATION-1.4.md)
+
 The comparison records features implemented in Stillroom and ideas for future releases. [Feature comparison](GOOGLE-PHOTOS.md)

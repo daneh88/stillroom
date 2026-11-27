@@ -1,0 +1,188 @@
+"""Exercise bulk match previews and confirmation through a disposable catalogue."""
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "engine"))
+import face_matching
+import match_bulk
+from catalogue import Catalogue, connect
+
+
+def vector(axis, strength=1.0):
+    values = np.zeros(128, dtype="<f4")
+    values[0] = np.sqrt(1 - strength ** 2)
+    values[axis] = strength
+    return values.tobytes()
+
+
+class MatchBatchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name) / "data"
+        self.library = Catalogue(self.data, ROOT / "engine" / "models")
+        self.addCleanup(lambda: self.library.close())
+        self.db = connect(self.library.database)
+        self.addCleanup(self.db.close)
+        self.number = 0
+        self.target = self.group()
+        self.reference = self.face(self.target, vector(0))
+        self.source = self.group()
+        self.db.commit()
+        self.call("name_person", id=self.target, name="Jamie")
+
+    def call(self, method, **params):
+        return self.library.request(method, params)
+
+    def group(self):
+        return self.db.execute("INSERT INTO people DEFAULT VALUES").lastrowid
+
+    def face(self, group, embedding, photo=None):
+        if photo is None:
+            self.number += 1
+            name = f"portrait-{self.number}.jpg"
+            photo = self.db.execute("""INSERT INTO photos(path,path_key,folder,folder_key,name,captured,hash)
+                VALUES(?,?,'family','family',?,'2025-01-01',?)""", (name, name, name, name)).lastrowid
+        return self.db.execute("""INSERT INTO faces(photo_id,person_id,embedding,x,y,w,h)
+            VALUES(?,?,?,0,0,1,1)""", (photo, group, embedding)).lastrowid
+
+    def photo(self, face):
+        return self.db.execute("SELECT photo_id FROM faces WHERE id=?", (face,)).fetchone()[0]
+
+    def owner(self, face):
+        return self.db.execute("SELECT person_id FROM faces WHERE id=?", (face,)).fetchone()[0]
+
+    def preview(self):
+        self.db.commit()
+        return self.call("preview_match_batch", id=self.target)
+
+    def accept(self, preview):
+        self.db.commit()
+        return self.call("accept_match_batch", id=self.target, token=preview["token"])
+
+    def test_accepts_beyond_display_limit_updates_album_and_future_imports(self):
+        candidates = [self.face(self.source, vector(2, .90)) for _ in range(157)]
+        self.db.commit()
+        album = self.call("create_album", name="Jamie", personIds=[self.target])["id"]
+        self.assertEqual(len(self.call("face_suggestions", id=self.target, limit=100)["items"]), 100)
+        preview = self.preview()
+        self.assertEqual((preview["id"], preview["count"], preview["conflicts"]), (self.target, 157, 0))
+        self.assertEqual(self.call("photos", album=album)["total"], 1)
+        with patch.object(face_matching, "_rank", wraps=face_matching._rank) as rank:
+            self.assertEqual(self.accept(preview), {"accepted": 157, "skipped": 0})
+            self.assertEqual(rank.call_count, 1)
+        self.assertEqual(self.call("photos", album=album)["total"], 158)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM face_examples WHERE origin='confirmed'").fetchone()[0], 157)
+        self.assertFalse(self.db.execute("SELECT 1 FROM people WHERE id=?", (self.source,)).fetchone())
+        # A later import resembles the new age example. Its similarity to the
+        # original reference is zero.
+        later = np.frombuffer(vector(2), dtype="<f4")
+        self.assertEqual(face_matching.match_import(self.db, later, face_matching.NamedProfiles(self.db),
+                                                   ([], []), set(), 999), self.target)
+        self.call("split_face", faceId=candidates[0])
+        with patch.object(face_matching, "_rank", side_effect=AssertionError("replayed a receipt")):
+            self.assertEqual(self.accept(preview), {"accepted": 157, "skipped": 0})
+        self.assertNotEqual(self.owner(candidates[0]), self.target)
+        self.assertEqual(self.call("photos", album=album)["total"], 157)
+
+    def test_stale_membership_decisions_changed_embedding_and_same_photo_conflicts(self):
+        confirmed = self.face(self.source, vector(1, .9))
+        moved = self.face(self.source, vector(2, .9))
+        dismissed = self.face(self.source, vector(3, .9))
+        duplicate_of_dismissed = self.face(self.source, vector(3, .9))
+        changed = self.face(self.source, vector(4, .9))
+        unavailable = self.face(self.source, vector(5, .9))
+        ambiguous = self.face(self.source, vector(6, .9))
+        conflict = self.face(self.source, vector(7, .9))
+        conflict2 = self.face(self.source, vector(8, .9), self.photo(conflict))
+        future_suggestion = self.face(self.source, vector(1))
+        preview = self.preview()
+        self.assertEqual((preview["count"], preview["conflicts"]), (7, 2))
+        self.call("review_face_suggestion", id=self.target, faceId=dismissed, sourcePersonId=self.source,
+                  decision="dismiss")
+        new_group = self.group()
+        self.db.execute("UPDATE faces SET person_id=? WHERE id=?", (new_group, moved))
+        self.db.execute("UPDATE faces SET embedding=? WHERE id=?", (vector(9, .9), changed))
+        self.db.execute("UPDATE photos SET available=0 WHERE id=?", (self.photo(unavailable),))
+        late_conflict = self.face(self.source, vector(10, .9), self.photo(ambiguous))
+        later_face = self.face(self.source, vector(11, .9))
+        self.assertEqual(self.accept(preview), {"accepted": 1, "skipped": 6})
+        self.assertEqual(self.owner(confirmed), self.target)
+        self.assertEqual(self.owner(moved), new_group)
+        for face in (dismissed, duplicate_of_dismissed, changed, unavailable, ambiguous, conflict,
+                     conflict2, future_suggestion, late_conflict, later_face):
+            self.assertEqual(self.owner(face), self.source)
+        remaining = self.call("face_suggestions", id=self.target, limit=100)["items"]
+        self.assertIn(future_suggestion, {item["faceId"] for item in remaining})
+
+    def test_commit_failure_rolls_back_every_write_then_same_token_retries(self):
+        first = self.face(self.source, vector(1, .9))
+        second = self.face(self.source, vector(2, .9))
+        preview = self.preview()
+        self.db.executescript("""CREATE TABLE bad_commit(person_id INTEGER REFERENCES people(id)
+                DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER fail_confirmation AFTER INSERT ON face_examples WHEN NEW.origin='confirmed'
+            BEGIN INSERT INTO bad_commit VALUES(-1); END;""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.accept(preview)
+        self.assertEqual([self.owner(first), self.owner(second)], [self.source, self.source])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM face_examples").fetchone()[0], 1)
+        self.db.execute("DROP TRIGGER fail_confirmation")
+        self.assertEqual(self.accept(preview), {"accepted": 2, "skipped": 0})
+
+    def test_new_first_reaches_unseen_beyond_limit_and_keeps_eligible_cards_in_order(self):
+        top = [self.face(self.source, vector(1, .4)) for _ in range(100)]
+        newer = self.face(self.source, vector(2, .8))
+        newest = self.face(self.source, vector(3, .9))
+        self.db.commit()
+        self.call("mark_match_suggestions_seen", id=self.target, faceIds=top)
+
+        def page(**options):
+            result = self.call("face_suggestions", id=self.target, limit=4, **options)
+            return [item["faceId"] for item in result["items"]], result["total"], result["exampleCount"]
+
+        self.assertEqual(page(), (top[:4], 102, 1))
+        self.assertEqual(page(newFirst=True), ([newer, newest, *top[:2]], 102, 1))
+        self.call("mark_match_suggestions_seen", id=self.target, faceIds=[newest])
+        self.db.execute("UPDATE photos SET available=0 WHERE id=?", (self.photo(top[1]),))
+        self.db.commit()
+        keep = [newest, top[2], top[2], top[1], self.reference]
+        self.assertEqual(page(newFirst=True, retainFaceIds=keep), ([newest, top[2], newer, top[0]], 101, 1))
+        self.assertEqual(page(retainFaceIds=keep), ([top[0], *top[2:5]], 101, 1))
+        for options in ({"newFirst": 1}, {"newFirst": None}, {"retainFaceIds": None}, {"retainFaceIds": "1"},
+                        {"retainFaceIds": [0]}, {"retainFaceIds": [True]}, {"retainFaceIds": [2**63]},
+                        {"retainFaceIds": [1] * 101}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                page(**options)
+
+    def test_expired_evicted_other_person_and_previous_session_tokens(self):
+        self.face(self.source, vector(1, .9))
+        token = self.preview()["token"]
+        with self.assertRaisesRegex(ValueError, "preview"):
+            self.call("accept_match_batch", id=self.source, token=token)
+        for _ in range(match_bulk.MatchBatches.MAX_BATCHES):
+            self.preview()
+        with self.assertRaisesRegex(ValueError, "preview"):
+            self.call("accept_match_batch", id=self.target, token=token)
+        with patch("match_bulk.monotonic", return_value=5):
+            expired = self.preview()
+        with patch("match_bulk.monotonic", return_value=5 + match_bulk.MatchBatches.LIFETIME):
+            with self.assertRaisesRegex(ValueError, "preview"):
+                self.accept(expired)
+        preview = self.preview()
+        self.library.close()
+        self.library = Catalogue(self.data, ROOT / "engine" / "models")
+        with self.assertRaisesRegex(ValueError, "preview"):
+            self.accept(preview)
+        self.assertEqual(self.accept(self.preview()), {"accepted": 1, "skipped": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()

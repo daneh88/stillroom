@@ -149,7 +149,7 @@ def _require_named(db, person_id):
         raise ValueError("Choose an existing named person.")
 
 
-def _rank(db, person_id, face_id=None):
+def _rank(db, person_id, face_id=None, *, include_embedding=False):
     _require_named(db,person_id)
     examples, rivals = NamedProfiles(db).reference_sets(person_id)
     if not len(examples):
@@ -178,18 +178,43 @@ def _rank(db, person_id, face_id=None):
             # A close call may be offered for review, but never automatically
             # reassigned. Suppress a suggestion if a rival is plainly stronger.
             eligible = eligible[scores[eligible]+MIN_LEAD>=competing]
-        ranked.extend((float(scores[i]),rows[i][:5]) for i in eligible)
+        width = 6 if include_embedding else 5
+        ranked.extend((float(scores[i]),rows[i][:width]) for i in eligible)
     ranked.sort(key=lambda item:(-item[0],item[1][0]))
     return ranked, len(examples)
 
 
-def find_suggestions(db, person_id, limit=16):
+def find_suggestions(db, person_id, limit=16, *, new_first=False, retain_face_ids=()):
+    if type(person_id) is not int or not 0 < person_id <= 2**63 - 1:
+        raise ValueError("Choose an existing named person.")
     if type(limit) is not int or limit<1:
         raise ValueError("Choose a positive number of suggestions.")
+    if type(new_first) is not bool:
+        raise ValueError("Choose a valid suggestion order.")
+    if (not isinstance(retain_face_ids, (list, tuple)) or len(retain_face_ids) > MAX_SUGGESTIONS or
+            any(type(face_id) is not int or not 0 < face_id <= 2**63 - 1 for face_id in retain_face_ids)):
+        raise ValueError("Choose the suggested faces shown on this page.")
     ranked, count = _rank(db,person_id)
+    if new_first:
+        retained = {face: index for index, face in enumerate(dict.fromkeys(retain_face_ids))}
+        seen = {row[0] for row in db.execute("SELECT face_id FROM face_suggestion_seen WHERE person_id=?",
+                                             (person_id,))}
+        # The stable sort preserves similarity order within the unseen and seen groups.
+        ranked.sort(key=lambda item: retained.get(item[1][0], len(retained) + (item[1][0] in seen)))
     items = [dict(faceId=face,photoId=photo,sourcePersonId=source,name=name,captured=captured)
              for _,(face,photo,source,name,captured) in ranked[:min(limit,MAX_SUGGESTIONS)]]
     return {"items":items,"total":len(ranked),"exampleCount":count}
+
+
+def confirm_faces(db, person_id, assignments):
+    """Apply validated (face, source group) pairs together in the caller's transaction."""
+    db.executemany("UPDATE faces SET person_id=? WHERE id=?",
+                   ((person_id, face_id) for face_id, _ in assignments))
+    db.executemany("INSERT OR REPLACE INTO face_examples VALUES(?,'confirmed')",
+                   ((face_id,) for face_id, _ in assignments))
+    sources = {source for _, source in assignments}
+    db.executemany("DELETE FROM people WHERE id=? AND name='' AND NOT EXISTS "
+                   "(SELECT 1 FROM faces WHERE person_id=?)", ((source, source) for source in sources))
 
 
 def review_suggestion(db, person_id, face_id, source_person_id, decision):
@@ -208,8 +233,5 @@ def review_suggestion(db, person_id, face_id, source_person_id, decision):
     if decision=="dismiss":
         db.execute("INSERT INTO face_dismissals VALUES(?,?)",(person_id,face_id))
     else:
-        db.execute("UPDATE faces SET person_id=? WHERE id=?",(person_id,face_id))
-        db.execute("INSERT OR REPLACE INTO face_examples VALUES(?,'confirmed')",(face_id,))
-        db.execute("DELETE FROM people WHERE id=? AND name='' AND NOT EXISTS "
-                   "(SELECT 1 FROM faces WHERE person_id=?)",(source_person_id,source_person_id))
+        confirm_faces(db, person_id, [(face_id, source_person_id)])
     return {"ok":True}

@@ -1,18 +1,23 @@
 <script lang="ts">
  import {onDestroy} from 'svelte';
- import {call,media,countLabel,explain,type Person,type Face,type Warn,type Inspect} from './api';
+ import {call,media,countLabel,explain,type Person,type Face,type Warn,type Inspect,type SuggestionSummary} from './api';
  import Modal from './Modal.svelte';
  import Gallery from './Gallery.svelte';
  import FaceSuggestions from './FaceSuggestions.svelte';
  import Icon from './Icon.svelte';
  export let revision:number;
+ export let suggestions:SuggestionSummary;
  export let inspect:Inspect;
  export let warn:Warn;
  let people:Person[]=[],selected=0,faces:Face[]=[],modal:''|'name'|'merge'|'split'='',editing:Person|undefined,target=0,split=0,name='',busy=false,formError='',loading=true,version=0,faceVersion=0,faceLimit=36,groupLimit=36;
- let reviewing=false;
+ let reviewing=false, reviewNewFirst=false;
  $: named=people.filter(p=>p.name);
  $: unknown=people.filter(p=>!p.name);
  $: current=people.find(p=>p.id===selected);
+ $: currentNew=suggestions.people.find(p=>p.id===selected)?.newCount||0;
+ $: byId=new Map(named.map(p=>[p.id,p]));
+ $: reviewPeople=suggestions.people.filter(p=>p.count>0&&byId.has(p.id))
+   .sort((a,b)=>Number(b.newCount>0)-Number(a.newCount>0)||a.id-b.id);
  const normal=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase();
  $: candidates=modal==='name'?named.filter(p=>p.id!==editing?.id&&normal(p.name).includes(normal(name))):[];
  $: exactName=candidates.find(p=>normal(p.name)===normal(name));
@@ -23,8 +28,9 @@
   const read=++faceVersion;if(!id){faces=[];return}try{const result=await call<Face[]>('person_faces',{id});if(read===faceVersion)faces=result}catch(e){if(read===faceVersion)warn(e)}
  }
  $: refresh(revision);
- $: loadFaces(selected,revision);
+ $: loadFaces(reviewing?0:selected,revision);
  function detail(p:Person){reviewing=false;selected=p.id;faceLimit=36;faces=[]}
+ function reviewMatches(id:number,newFirst=false){selected=id;reviewNewFirst=newFirst;reviewing=true;faceLimit=36;window.scrollTo(0,0)}
  function edit(p:Person,mode:'name'|'merge'){editing=p;name=p.name||'';target=0;formError='';modal=mode}
  function separate(id:number){split=id;formError='';modal='split'}
  function selectMerged(sourceId:number,targetId:number){
@@ -53,10 +59,10 @@
  onDestroy(()=>{version++;faceVersion++});
 </script>
 {#if current?.name&&reviewing}
- {#key current.id}<FaceSuggestions person={current} {revision} {inspect} back={()=>reviewing=false}/>{/key}
+ {#key current.id}<FaceSuggestions person={current} {revision} {inspect} newFirst={reviewNewFirst} unseenCount={currentNew} back={()=>reviewing=false}/>{/key}
 {:else if current}
  <button class="back-link" on:click={()=>selected=0}><Icon name="back" size={15}/>All people</button>
- <header class="page-head person-detail"><img class="person-avatar" src={media('face',current.faceId)} alt=""/><div><h1>{current.name||'Unnamed person'}</h1><p>{countLabel(current.count,'photo')}</p></div><div class="button-row">{#if current.name}<button class="primary-btn" on:click={()=>reviewing=true}><Icon name="search" size={15}/>Find more photos of this person</button>{/if}<button class="soft-btn" on:click={()=>edit(current!, 'name')}><Icon name="edit" size={15}/>{current.name?'Edit name':'Name person'}</button>{#if people.length>1}<button class="soft-btn" on:click={()=>edit(current!,'merge')}><Icon name="merge" size={15}/>Merge</button>{/if}</div></header>
+ <header class="page-head person-detail"><img class="person-avatar" src={media('face',current.faceId)} alt=""/><div><h1>{current.name||'Unnamed person'}</h1><p>{countLabel(current.count,'photo')}</p></div><div class="button-row">{#if current.name}<button class="primary-btn" on:click={()=>reviewMatches(current!.id)}><Icon name="search" size={15}/>Find more photos of this person</button>{/if}<button class="soft-btn" on:click={()=>edit(current!, 'name')}><Icon name="edit" size={15}/>{current.name?'Edit name':'Name person'}</button>{#if people.length>1}<button class="soft-btn" on:click={()=>edit(current!,'merge')}><Icon name="merge" size={15}/>Merge</button>{/if}</div></header>
  <details class="face-review"><summary>Review face matches <span>{faces.length}</span></summary>
   <p>Open the original photo to inspect a match. Separate a face to start a new group.</p>
   <div class="face-strip">{#each faces.slice(0,faceLimit) as f (f.id)}<div><button class="face-thumb" aria-label="Open original photo" title="Open original photo" on:click={()=>inspect(f.photoId)}><img src={media('face',f.id)} alt="" loading="lazy"/></button>{#if faces.length>1}<button class="text-btn" on:click={()=>separate(f.id)}>Separate</button>{/if}</div>{/each}</div>
@@ -67,6 +73,20 @@
  <header class="page-head"><div><h1>People</h1><p>{named.length} named {named.length===1?'person':'people'} <span class="middle-dot">·</span> {unknown.length} to review</p></div></header>
  {#if loading}<p class="loading">Loading people…</p>
  {:else if !people.length}<div class="empty-small"><span class="empty-icon"><Icon name="people" size={28}/></span><h2>No people found yet</h2><p>Faces found during a library scan will appear here for you to name.</p></div>{/if}
+ {#if reviewPeople.length}
+  <section class="match-notice" data-match-notice aria-label="Suggested matches">
+   <button class="notice-heading" data-new-matches on:click={()=>reviewMatches(reviewPeople[0].id,reviewPeople[0].newCount>0)}>
+    <Icon name="people" size={18}/><strong>{suggestions.totalNew?'New suggested matches':'Suggested matches'}</strong><Icon name="next" size={15}/>
+   </button>
+   <div class="review-people">
+    {#each reviewPeople as p (p.id)}
+     <button data-review-person={p.id} on:click={()=>reviewMatches(p.id,p.newCount>0)} aria-label={'Review suggested matches for '+byId.get(p.id)?.name}>
+      <span>{byId.get(p.id)?.name}</span><small>{p.newCount?p.newCount+' new':p.count+' to review'}</small>
+     </button>
+    {/each}
+   </div>
+  </section>
+ {/if}
  {#if named.length}<div class="group-heading"><h2>Named people</h2></div><div class="people-grid">{#each named.slice(0,groupLimit) as p(p.id)}
   <button class="person-card" on:click={()=>detail(p)}><img src={media('face',p.faceId)} alt="" loading="lazy"/><strong>{p.name}</strong><small>{countLabel(p.count,'photo')}</small></button>
  {/each}</div>{/if}
@@ -76,6 +96,13 @@
  {#if Math.max(named.length,unknown.length)>groupLimit}<div class="more"><button class="soft-btn" on:click={()=>groupLimit+=36}>Show more people</button></div>{/if}
 {/if}
 <style>
+ .match-notice{padding:14px 18px;margin-bottom:24px;border:1px solid var(--line);border-radius:9px;background:var(--soft)}
+ .notice-heading,.review-people button{display:inline-flex;align-items:center;text-align:left;color:var(--green);font:inherit}
+ .notice-heading{gap:8px;border:0;background:transparent;padding:2px 0;font-size:15px}
+ .notice-heading:hover strong,.review-people button:hover span{text-decoration:underline}
+ .review-people{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+ .review-people button{gap:8px;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:4px 9px;font-size:13px}
+ .review-people button span{overflow-wrap:anywhere}.review-people small{white-space:nowrap}
  .person-detail{flex-wrap:wrap}
  .person-detail>div:first-of-type{max-width:100%;min-width:0;overflow-wrap:anywhere}
  .person-detail .button-row{flex-wrap:wrap}

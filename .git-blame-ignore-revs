@@ -1,0 +1,4 @@
+# Formatting-only commits, skipped by git blame.
+# Enable once with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# Format the code with Prettier, Black and rustfmt
+bcfc4ab0e785d72b8970cdff47d1d6bd383971d1

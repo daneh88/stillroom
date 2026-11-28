@@ -1,4 +1,5 @@
 """Manual album choices and live membership derived from recognised people."""
+
 from datetime import date
 
 import tags as visual_tags
@@ -30,7 +31,9 @@ CREATE VIEW IF NOT EXISTS album_members AS
 
 
 def _ids(values, label):
-    if not isinstance(values, list) or any(type(value) is not int or not 0 < value <= 2**63-1 for value in values):
+    if not isinstance(values, list) or any(
+        type(value) is not int or not 0 < value <= 2**63 - 1 for value in values
+    ):
         raise ValueError(f"Choose valid {label}.")
     return list(dict.fromkeys(values))
 
@@ -38,7 +41,8 @@ def _ids(values, label):
 def init_rules(db):
     if db.execute("SELECT 1 FROM settings WHERE key='album_ignored_faces_1'").fetchone():
         return
-    db.executescript(f"""
+    db.executescript(
+        f"""
         BEGIN;
         CREATE TABLE IF NOT EXISTS album_rules(album_id INTEGER PRIMARY KEY REFERENCES albums(id) ON DELETE CASCADE,
             people_mode TEXT NOT NULL, date_from TEXT NOT NULL, date_to TEXT NOT NULL);
@@ -69,39 +73,51 @@ def init_rules(db):
         INSERT OR IGNORE INTO settings VALUES('advanced_album_rules_1','1');
         INSERT INTO settings VALUES('album_ignored_faces_1','1');
         COMMIT;
-    """)
+    """
+    )
 
 
 def _rules(params):
-    mode=params.get("peopleMode","any")
-    names=params.get("tags",[])
-    if mode not in ("any","all") or not isinstance(names,list) or len(names)>100 or any(
-            not isinstance(name,str) or not name.strip() or len(name)>200 for name in names):
+    mode = params.get("peopleMode", "any")
+    names = params.get("tags", [])
+    if (
+        mode not in ("any", "all")
+        or not isinstance(names, list)
+        or len(names) > 100
+        or any(not isinstance(name, str) or not name.strip() or len(name) > 200 for name in names)
+    ):
         raise ValueError("Choose valid people and tag filters.")
-    start,end=params.get("dateFrom",""),params.get("dateTo","")
-    for value in (start,end):
-        if not isinstance(value,str) or (value and date.fromisoformat(value).isoformat()!=value):
+    start, end = params.get("dateFrom", ""), params.get("dateTo", "")
+    for value in (start, end):
+        if not isinstance(value, str) or (value and date.fromisoformat(value).isoformat() != value):
             raise ValueError("Enter a date in YYYY-MM-DD format.")
-    if start and end and start>end:
+    if start and end and start > end:
         raise ValueError("The end date must follow the start date.")
-    return mode,sorted({name.strip().casefold():name.strip() for name in names}.values()),start,end
+    return (
+        mode,
+        sorted({name.strip().casefold(): name.strip() for name in names}.values()),
+        start,
+        end,
+    )
 
 
-def filter_rules(parts,values,params):
-    mode,names,start,end=_rules(params)
-    people=_ids(params.get("personIds",[]),"people")
+def filter_rules(parts, values, params):
+    mode, names, start, end = _rules(params)
+    people = _ids(params.get("personIds", []), "people")
     if people:
-        marks=",".join("?" for _ in people)
-        test=f"SELECT f.person_id FROM unignored_faces f WHERE f.photo_id=p.id AND f.person_id IN ({marks})"
-        if mode=="all":
-            parts.append("(SELECT COUNT(DISTINCT person_id) FROM ("+test+"))=?")
-            values.extend([*people,len(people)])
+        marks = ",".join("?" for _ in people)
+        test = f"SELECT f.person_id FROM unignored_faces f WHERE f.photo_id=p.id AND f.person_id IN ({marks})"
+        if mode == "all":
+            parts.append("(SELECT COUNT(DISTINCT person_id) FROM (" + test + "))=?")
+            values.extend([*people, len(people)])
         else:
-            parts.append("EXISTS("+test+")")
+            parts.append("EXISTS(" + test + ")")
             values.extend(people)
     for name in names:
-        parts.append("p.hash IN (SELECT content_hash FROM photo_tags JOIN tag_scans USING(content_hash) WHERE name=? AND model_version=?)")
-        values.extend((name,visual_tags.MODEL_VERSION))
+        parts.append(
+            "p.hash IN (SELECT content_hash FROM photo_tags JOIN tag_scans USING(content_hash) WHERE name=? AND model_version=?)"
+        )
+        values.extend((name, visual_tags.MODEL_VERSION))
     if start:
         parts.append("p.captured>=?")
         values.append(start)
@@ -111,9 +127,11 @@ def filter_rules(parts,values,params):
 
 
 def require_album(db, album_id):
-    if type(album_id) is not int or not 0 < album_id <= 2**63-1 or not db.execute(
-        "SELECT 1 FROM albums WHERE id=?", (album_id,)
-    ).fetchone():
+    if (
+        type(album_id) is not int
+        or not 0 < album_id <= 2**63 - 1
+        or not db.execute("SELECT 1 FROM albums WHERE id=?", (album_id,)).fetchone()
+    ):
         raise ValueError("This album no longer exists.")
     return album_id
 
@@ -121,7 +139,8 @@ def require_album(db, album_id):
 def list_albums(db):
     # Rank the matching photos once so the cover agrees with the newest-first
     # album grid, including when multiple photos share the same capture time.
-    rows = db.execute("""
+    rows = db.execute(
+        """
         WITH ranked AS (
             SELECT m.album_id, p.id, row_number() OVER (
                 PARTITION BY m.album_id ORDER BY p.captured DESC, p.id DESC
@@ -131,27 +150,35 @@ def list_albums(db):
         SELECT a.id, a.name, count(r.id), max(CASE WHEN r.position=1 THEN r.id END)
         FROM albums a LEFT JOIN ranked r ON r.album_id=a.id
         GROUP BY a.id ORDER BY a.name COLLATE NOCASE, a.id
-    """)
+    """
+    )
     albums = {
         album_id: dict(id=album_id, name=name, count=count, coverId=cover, personIds=[])
         for album_id, name, count, cover in rows
     }
-    for album_id, person_id in db.execute("SELECT album_id,person_id FROM album_people ORDER BY album_id,person_id"):
+    for album_id, person_id in db.execute(
+        "SELECT album_id,person_id FROM album_people ORDER BY album_id,person_id"
+    ):
         albums[album_id]["personIds"].append(person_id)
-    for aid,mode,start,end in db.execute("SELECT album_id,people_mode,date_from,date_to FROM album_rules"):
-        albums[aid].update(peopleMode=mode,dateFrom=start,dateTo=end,tags=[])
-    for aid,name in db.execute("SELECT album_id,name FROM album_tags ORDER BY name"):
+    for aid, mode, start, end in db.execute(
+        "SELECT album_id,people_mode,date_from,date_to FROM album_rules"
+    ):
+        albums[aid].update(peopleMode=mode, dateFrom=start, dateTo=end, tags=[])
+    for aid, name in db.execute("SELECT album_id,name FROM album_tags ORDER BY name"):
         albums[aid]["tags"].append(name)
     return list(albums.values())
 
 
 def _set_choices(db, album_id, values, included):
     photo_ids = _ids(values, "photos")
-    written = db.executemany("""
+    written = db.executemany(
+        """
         INSERT INTO album_choices(album_id, photo_id, included)
         SELECT ?, id, ? FROM photos WHERE id=? AND available=1
         ON CONFLICT(album_id, photo_id) DO UPDATE SET included=excluded.included
-    """, ((album_id, included, photo_id) for photo_id in photo_ids))
+    """,
+        ((album_id, included, photo_id) for photo_id in photo_ids),
+    )
     if written.rowcount != len(photo_ids):
         raise ValueError("A selected photo is no longer available.")
 
@@ -173,13 +200,15 @@ def save_album(db, params, create):
     )
     if written.rowcount != len(people):
         raise ValueError("A selected person no longer exists. Choose their current group.")
-    if create or any(key in params for key in ("peopleMode","tags","dateFrom","dateTo")):
-        mode,names,start,end=_rules(params)
-        db.execute("DELETE FROM album_tags WHERE album_id=?",(album_id,))
-        db.execute("DELETE FROM album_rules WHERE album_id=?",(album_id,))
-        if mode=="all" or names or start or end:
-            db.execute("INSERT INTO album_rules VALUES(?,?,?,?)",(album_id,mode,start,end))
-            db.executemany("INSERT INTO album_tags VALUES(?,?)",((album_id,name) for name in names))
+    if create or any(key in params for key in ("peopleMode", "tags", "dateFrom", "dateTo")):
+        mode, names, start, end = _rules(params)
+        db.execute("DELETE FROM album_tags WHERE album_id=?", (album_id,))
+        db.execute("DELETE FROM album_rules WHERE album_id=?", (album_id,))
+        if mode == "all" or names or start or end:
+            db.execute("INSERT INTO album_rules VALUES(?,?,?,?)", (album_id, mode, start, end))
+            db.executemany(
+                "INSERT INTO album_tags VALUES(?,?)", ((album_id, name) for name in names)
+            )
     if create and "photoIds" in params:
         _set_choices(db, album_id, params["photoIds"], True)
     return {"id": album_id}
@@ -188,10 +217,13 @@ def save_album(db, params, create):
 def merge_person(db, source_id, target_id):
     # The caller deletes the old person in this same transaction. Cascading
     # deletes then clean up just the source rules.
-    db.execute("""
+    db.execute(
+        """
         INSERT OR IGNORE INTO album_people(album_id, person_id)
         SELECT album_id, ? FROM album_people WHERE person_id=?
-    """, (target_id, source_id))
+    """,
+        (target_id, source_id),
+    )
 
 
 def dispatch(db, method, params):

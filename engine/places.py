@@ -3,6 +3,7 @@
 Everything stays on this PC. Place names come from a bundled GeoNames extract
 (models/places.tsv.gz, CC BY 4.0); no location ever leaves the computer.
 """
+
 import contextlib
 import gzip
 import math
@@ -35,8 +36,15 @@ NEARBY_KM = 40.0
 
 
 def _valid(lat, lon):
-    return (lat is not None and lon is not None and math.isfinite(lat) and math.isfinite(lon)
-            and -90 <= lat <= 90 and -180 <= lon <= 180 and not (abs(lat) < 1e-6 and abs(lon) < 1e-6))
+    return (
+        lat is not None
+        and lon is not None
+        and math.isfinite(lat)
+        and math.isfinite(lon)
+        and -90 <= lat <= 90
+        and -180 <= lon <= 180
+        and not (abs(lat) < 1e-6 and abs(lon) < 1e-6)
+    )
 
 
 def _degrees(value):
@@ -108,7 +116,10 @@ def gps_datetime(exif):
         year, month, day = map(int, re.match(r"(\d{4})[:-](\d{2})[:-](\d{2})", stamp).groups())
         hours, minutes, seconds = (int(float(part)) for part in clock)
         from datetime import timezone
-        moment = datetime(year, month, day, hours, minutes, seconds, tzinfo=timezone.utc).astimezone()
+
+        moment = datetime(
+            year, month, day, hours, minutes, seconds, tzinfo=timezone.utc
+        ).astimezone()
         return moment.replace(tzinfo=None).isoformat(timespec="seconds")
     except Exception:
         return None
@@ -117,12 +128,16 @@ def gps_datetime(exif):
 def _haversine(lat, lon, lats, lons):
     lat1, lon1 = math.radians(lat), math.radians(lon)
     lat2, lon2 = np.radians(lats), np.radians(lons)
-    a = np.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    a = (
+        np.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    )
     return 12742.0 * np.arcsin(np.sqrt(np.minimum(a, 1.0)))
 
 
 class Gazetteer:
     """Nearest-town lookup over the bundled GeoNames extract, indexed by whole-degree cells."""
+
     _shared = {}
     _lock = threading.Lock()
 
@@ -141,20 +156,31 @@ class Gazetteer:
                 cols = line.rstrip("\n").split("\t")
                 if len(cols) != 7:
                     continue
-                names.append(cols[0]); regions.append(cols[1]); countries.append(cols[2]); codes.append(cols[3])
-                lats.append(float(cols[4])); lons.append(float(cols[5])); pops.append(int(cols[6] or 0))
+                names.append(cols[0])
+                regions.append(cols[1])
+                countries.append(cols[2])
+                codes.append(cols[3])
+                lats.append(float(cols[4]))
+                lons.append(float(cols[5]))
+                pops.append(int(cols[6] or 0))
         self.names, self.regions, self.countries, self.codes = names, regions, countries, codes
         self.lats, self.lons, self.population = np.array(lats), np.array(lons), np.array(pops)
         self.cells = {}
-        for index, key in enumerate(zip(np.floor(self.lats).astype(int), np.floor(self.lons).astype(int))):
+        for index, key in enumerate(
+            zip(np.floor(self.lats).astype(int), np.floor(self.lons).astype(int))
+        ):
             self.cells.setdefault(key, []).append(index)
         self.cells = {key: np.array(value) for key, value in self.cells.items()}
 
     def _candidates(self, lat, lon, reach):
         row, col = math.floor(lat), math.floor(lon)
         span = min(180, math.ceil(reach / max(0.05, math.cos(math.radians(lat)))))
-        found = [self.cells[(r, (c + 180) % 360 - 180)] for r in range(row - reach, row + reach + 1)
-                 for c in range(col - span, col + span + 1) if (r, (c + 180) % 360 - 180) in self.cells]
+        found = [
+            self.cells[(r, (c + 180) % 360 - 180)]
+            for r in range(row - reach, row + reach + 1)
+            for c in range(col - span, col + span + 1)
+            if (r, (c + 180) % 360 - 180) in self.cells
+        ]
         return np.concatenate(found) if found else np.array([], dtype=int)
 
     def nearest(self, lat, lon):
@@ -170,13 +196,19 @@ class Gazetteer:
                 choice = int(np.argmin(np.where(distance <= NEARBY_KM, distance / weight, np.inf)))
                 # Inside a big city's built-up area, name the city rather than a district
                 # listed as its own place (Baixa in Lisbon, the City of London).
-                urban = (population >= 100000) & (distance <= 2.5 * (np.maximum(population, 1) / 100000) ** 0.4)
+                urban = (population >= 100000) & (
+                    distance <= 2.5 * (np.maximum(population, 1) / 100000) ** 0.4
+                )
                 if urban.any():
                     choice = int(np.argmax(np.where(urban, population, -1)))
                 near = bool(distance[choice] <= NEARBY_KM)
                 best = int(idx[choice if near else int(np.argmin(distance))])
-                return {"town": self.names[best] if near else "", "region": self.regions[best],
-                        "country": self.countries[best], "country_code": self.codes[best]}
+                return {
+                    "town": self.names[best] if near else "",
+                    "region": self.regions[best],
+                    "country": self.countries[best],
+                    "country_code": self.codes[best],
+                }
         return None
 
     def search(self, text, limit=12):
@@ -185,8 +217,16 @@ class Gazetteer:
             return []
         hits = [i for i, name in enumerate(self.names) if name.casefold().startswith(text)]
         hits.sort(key=lambda i: -self.population[i])
-        return [{"name": self.names[i], "region": self.regions[i], "country": self.countries[i],
-                 "lat": float(self.lats[i]), "lon": float(self.lons[i])} for i in hits[:limit]]
+        return [
+            {
+                "name": self.names[i],
+                "region": self.regions[i],
+                "country": self.countries[i],
+                "lat": float(self.lats[i]),
+                "lon": float(self.lons[i]),
+            }
+            for i in hits[:limit]
+        ]
 
 
 def label(place):
@@ -206,16 +246,20 @@ def place_id(db, gazetteer, lat, lon):
     if not place:
         return None
     text = label(place)
-    db.execute("""INSERT INTO places(label,town,region,country,country_code,lat,lon) VALUES(?,?,?,?,?,?,?)
+    db.execute(
+        """INSERT INTO places(label,town,region,country,country_code,lat,lon) VALUES(?,?,?,?,?,?,?)
                   ON CONFLICT(label) DO NOTHING""",
-               (text, place["town"], place["region"], place["country"], place["country_code"], lat, lon))
+        (text, place["town"], place["region"], place["country"], place["country_code"], lat, lon),
+    )
     return db.execute("SELECT id FROM places WHERE label=?", (text,)).fetchone()[0]
 
 
 def store(db, gazetteer, photo_id, content_hash, found, source):
     """Record a photo's position. A manual location for the same contents always wins."""
-    override = db.execute("SELECT lat,lon FROM location_overrides WHERE photo_id=? AND content_hash=?",
-                          (photo_id, content_hash)).fetchone()
+    override = db.execute(
+        "SELECT lat,lon FROM location_overrides WHERE photo_id=? AND content_hash=?",
+        (photo_id, content_hash),
+    ).fetchone()
     if override:
         if override[0] is None:
             db.execute("DELETE FROM photo_locations WHERE photo_id=?", (photo_id,))
@@ -225,23 +269,30 @@ def store(db, gazetteer, photo_id, content_hash, found, source):
         db.execute("DELETE FROM photo_locations WHERE photo_id=? AND source<>'manual'", (photo_id,))
         return
     lat, lon, altitude = found
-    db.execute("""INSERT INTO photo_locations(photo_id,content_hash,lat,lon,altitude,source,place_id) VALUES(?,?,?,?,?,?,?)
+    db.execute(
+        """INSERT INTO photo_locations(photo_id,content_hash,lat,lon,altitude,source,place_id) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(photo_id) DO UPDATE SET content_hash=excluded.content_hash,lat=excluded.lat,lon=excluded.lon,
         altitude=excluded.altitude,source=excluded.source,place_id=excluded.place_id""",
-               (photo_id, content_hash, lat, lon, altitude, source, place_id(db, gazetteer, lat, lon)))
+        (photo_id, content_hash, lat, lon, altitude, source, place_id(db, gazetteer, lat, lon)),
+    )
 
 
 def set_manual(db, gazetteer, photo_ids, lat=None, lon=None):
     """Pin photos to a place chosen by the owner, or clear their location (lat=None)."""
     if lat is not None and not _valid(float(lat), float(lon)):
         raise ValueError("Choose a place on the map.")
-    rows = db.execute("SELECT id,hash FROM photos WHERE available=1 AND id IN (%s)" % ",".join("?" * len(photo_ids)),
-                      photo_ids).fetchall()
+    rows = db.execute(
+        "SELECT id,hash FROM photos WHERE available=1 AND id IN (%s)"
+        % ",".join("?" * len(photo_ids)),
+        photo_ids,
+    ).fetchall()
     if len(rows) != len(set(photo_ids)):
         raise ValueError("Some photos are no longer available.")
     for pid, digest in rows:
-        db.execute("INSERT OR REPLACE INTO location_overrides VALUES(?,?,?,?)",
-                   (pid, digest, None if lat is None else float(lat), None if lon is None else float(lon)))
+        db.execute(
+            "INSERT OR REPLACE INTO location_overrides VALUES(?,?,?,?)",
+            (pid, digest, None if lat is None else float(lat), None if lon is None else float(lon)),
+        )
         store(db, gazetteer, pid, digest, None, "manual")
     return {"ok": True, "count": len(rows)}
 
@@ -250,6 +301,7 @@ def read_file(path, is_video):
     """Header-only read of a file's location and capture date (no pixel decode)."""
     import media
     import video_media
+
     if is_video:
         info, _ = video_media._quicktime(path)
         return info.get("location"), info.get("captured")
@@ -281,11 +333,13 @@ class Backfill:
             with db:
                 db.execute("DELETE FROM metadata_checked WHERE version=?", (UNREADABLE,))
             self.retried = True
-        rows = db.execute("""SELECT p.*,EXISTS(SELECT 1 FROM video_files v WHERE v.photo_id=p.id) video,
+        rows = db.execute(
+            """SELECT p.*,EXISTS(SELECT 1 FROM video_files v WHERE v.photo_id=p.id) video,
               (SELECT captured FROM capture_overrides o WHERE o.photo_id=p.id AND o.content_hash=p.hash) corrected
               FROM photos p WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM metadata_checked m
               WHERE m.photo_id=p.id AND m.content_hash=p.hash AND m.version IN (?,?)) ORDER BY p.id LIMIT ?""",
-                          (VERSION, UNREADABLE, self.BATCH)).fetchall()
+            (VERSION, UNREADABLE, self.BATCH),
+        ).fetchall()
         if not rows:
             self.done = True
             return False
@@ -297,20 +351,41 @@ class Backfill:
             with self.app.files_lock, db:
                 try:
                     from catalogue import checked_file
+
                     found, captured = read_file(checked_file(row), bool(row["video"]))
                 except Exception:
-                    db.execute("INSERT OR REPLACE INTO metadata_checked VALUES(?,?,?)", (row["id"], row["hash"], UNREADABLE))
+                    db.execute(
+                        "INSERT OR REPLACE INTO metadata_checked VALUES(?,?,?)",
+                        (row["id"], row["hash"], UNREADABLE),
+                    )
                     changed.add("places")
                     continue
                 else:
-                    store(db, gazetteer, row["id"], row["hash"], found, "video" if row["video"] else "exif")
+                    store(
+                        db,
+                        gazetteer,
+                        row["id"],
+                        row["hash"],
+                        found,
+                        "video" if row["video"] else "exif",
+                    )
                     if found:
                         changed.add("places")
-                    fallback = datetime.fromtimestamp(row["mtime"] / 1e9).isoformat(timespec="seconds")
-                    if captured and not row["corrected"] and row["captured"] == fallback and captured != fallback:
+                    fallback = datetime.fromtimestamp(row["mtime"] / 1e9).isoformat(
+                        timespec="seconds"
+                    )
+                    if (
+                        captured
+                        and not row["corrected"]
+                        and row["captured"] == fallback
+                        and captured != fallback
+                    ):
                         db.execute("UPDATE photos SET captured=? WHERE id=?", (captured, row["id"]))
                         changed.update(("photos", "timeline"))
-                db.execute("INSERT OR REPLACE INTO metadata_checked VALUES(?,?,?)", (row["id"], row["hash"], VERSION))
+                db.execute(
+                    "INSERT OR REPLACE INTO metadata_checked VALUES(?,?,?)",
+                    (row["id"], row["hash"], VERSION),
+                )
         if changed:
             self.app.notify(*sorted(changed))
         return True
@@ -331,19 +406,30 @@ def photo_filter(parts, values, params):
     if params.get("bounds") is not None:
         south, west, north, east = (float(v) for v in params["bounds"])
         span = "l.lon BETWEEN ? AND ?" if west <= east else "(l.lon>=? OR l.lon<=?)"
-        parts.append(f"p.id IN (SELECT l.photo_id FROM photo_locations l WHERE l.lat BETWEEN ? AND ? AND {span})")
+        parts.append(
+            f"p.id IN (SELECT l.photo_id FROM photo_locations l WHERE l.lat BETWEEN ? AND ? AND {span})"
+        )
         values.extend((south, north, west, east))
     if params.get("country"):
-        parts.append("p.id IN (SELECT l.photo_id FROM photo_locations l JOIN places pl ON pl.id=l.place_id WHERE pl.country=?)")
+        parts.append(
+            "p.id IN (SELECT l.photo_id FROM photo_locations l JOIN places pl ON pl.id=l.place_id WHERE pl.country=?)"
+        )
         values.append(str(params["country"]))
     if params.get("located") is False:
         parts.append("p.id NOT IN (SELECT photo_id FROM photo_locations)")
 
 
 def photo_location(db, photo_id):
-    row = db.execute("""SELECT l.lat,l.lon,l.source,pl.label,pl.id FROM photo_locations l
-        LEFT JOIN places pl ON pl.id=l.place_id WHERE l.photo_id=?""", (photo_id,)).fetchone()
-    return {"lat": row[0], "lon": row[1], "source": row[2], "label": row[3] or "", "placeId": row[4]} if row else None
+    row = db.execute(
+        """SELECT l.lat,l.lon,l.source,pl.label,pl.id FROM photo_locations l
+        LEFT JOIN places pl ON pl.id=l.place_id WHERE l.photo_id=?""",
+        (photo_id,),
+    ).fetchone()
+    return (
+        {"lat": row[0], "lon": row[1], "source": row[2], "label": row[3] or "", "placeId": row[4]}
+        if row
+        else None
+    )
 
 
 def dispatch(app, db, method, p):
@@ -353,39 +439,84 @@ def dispatch(app, db, method, p):
             return {"cities": []}
         keep = np.nonzero(gazetteer.population >= 40000)[0]
         keep = keep[np.argsort(-gazetteer.population[keep])]
-        return {"cities": [[gazetteer.names[i], round(float(gazetteer.lats[i]), 3), round(float(gazetteer.lons[i]), 3),
-                            int(gazetteer.population[i])] for i in keep]}
+        return {
+            "cities": [
+                [
+                    gazetteer.names[i],
+                    round(float(gazetteer.lats[i]), 3),
+                    round(float(gazetteer.lons[i]), 3),
+                    int(gazetteer.population[i]),
+                ]
+                for i in keep
+            ]
+        }
     if method == "map_points":
         db.execute("BEGIN")
-        rows = db.execute(f"""SELECT p.id,l.lat,l.lon,COALESCE(f.favourite,0) fav,l.place_id FROM photo_locations l
+        rows = db.execute(
+            f"""SELECT p.id,l.lat,l.lon,COALESCE(f.favourite,0) fav,l.place_id FROM photo_locations l
             JOIN photos p ON p.id=l.photo_id LEFT JOIN photo_flags f ON f.photo_id=p.id
-            WHERE {VISIBLE} ORDER BY p.captured DESC,p.id DESC""").fetchall()
+            WHERE {VISIBLE} ORDER BY p.captured DESC,p.id DESC"""
+        ).fetchall()
         return {"points": [[r[0], round(r[1], 5), round(r[2], 5), r[3], r[4]] for r in rows]}
     if method == "places_summary":
         db.execute("BEGIN")
-        countries = db.execute(f"""SELECT pl.country,pl.country_code,COUNT(*) n,AVG(l.lat) lat,AVG(l.lon) lon,
+        countries = db.execute(
+            f"""SELECT pl.country,pl.country_code,COUNT(*) n,AVG(l.lat) lat,AVG(l.lon) lon,
             MAX(p.id) cover FROM photo_locations l JOIN places pl ON pl.id=l.place_id JOIN photos p ON p.id=l.photo_id
-            WHERE {VISIBLE} GROUP BY pl.country ORDER BY n DESC,pl.country""").fetchall()
-        towns = db.execute(f"""SELECT pl.id,pl.label,pl.town,pl.region,pl.country,COUNT(*) n,AVG(l.lat) lat,AVG(l.lon) lon,
+            WHERE {VISIBLE} GROUP BY pl.country ORDER BY n DESC,pl.country"""
+        ).fetchall()
+        towns = db.execute(
+            f"""SELECT pl.id,pl.label,pl.town,pl.region,pl.country,COUNT(*) n,AVG(l.lat) lat,AVG(l.lon) lon,
             MAX(p.id) cover FROM photo_locations l JOIN places pl ON pl.id=l.place_id JOIN photos p ON p.id=l.photo_id
-            WHERE {VISIBLE} GROUP BY pl.id ORDER BY n DESC,pl.label LIMIT 300""").fetchall()
-        missing = db.execute(f"SELECT COUNT(*) FROM photos p WHERE {VISIBLE} AND p.id NOT IN (SELECT photo_id FROM photo_locations)").fetchone()[0]
-        pending = db.execute("""SELECT COUNT(*) FROM photos p WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM metadata_checked m
-            WHERE m.photo_id=p.id AND m.content_hash=p.hash AND m.version IN (?,?))""", (VERSION, UNREADABLE)).fetchone()[0]
-        unreadable = db.execute("""SELECT COUNT(*) FROM photos p JOIN metadata_checked m ON m.photo_id=p.id
-            AND m.content_hash=p.hash WHERE p.available=1 AND m.version=?""", (UNREADABLE,)).fetchone()[0]
-        return {"countries": [dict(r) for r in countries], "places": [dict(r) for r in towns],
-                "missing": missing, "pending": pending, "unreadable": unreadable}
+            WHERE {VISIBLE} GROUP BY pl.id ORDER BY n DESC,pl.label LIMIT 300"""
+        ).fetchall()
+        missing = db.execute(
+            f"SELECT COUNT(*) FROM photos p WHERE {VISIBLE} AND p.id NOT IN (SELECT photo_id FROM photo_locations)"
+        ).fetchone()[0]
+        pending = db.execute(
+            """SELECT COUNT(*) FROM photos p WHERE p.available=1 AND NOT EXISTS(SELECT 1 FROM metadata_checked m
+            WHERE m.photo_id=p.id AND m.content_hash=p.hash AND m.version IN (?,?))""",
+            (VERSION, UNREADABLE),
+        ).fetchone()[0]
+        unreadable = db.execute(
+            """SELECT COUNT(*) FROM photos p JOIN metadata_checked m ON m.photo_id=p.id
+            AND m.content_hash=p.hash WHERE p.available=1 AND m.version=?""",
+            (UNREADABLE,),
+        ).fetchone()[0]
+        return {
+            "countries": [dict(r) for r in countries],
+            "places": [dict(r) for r in towns],
+            "missing": missing,
+            "pending": pending,
+            "unreadable": unreadable,
+        }
     if method == "place_search":
         text = str(p.get("text") or "").strip()
         db.execute("BEGIN")
-        known = db.execute("""SELECT pl.id,pl.label,AVG(l.lat) lat,AVG(l.lon) lon,COUNT(*) n FROM places pl
+        known = (
+            db.execute(
+                """SELECT pl.id,pl.label,AVG(l.lat) lat,AVG(l.lon) lon,COUNT(*) n FROM places pl
             JOIN photo_locations l ON l.place_id=pl.id WHERE instr(lower(pl.label),lower(?))>0
-            GROUP BY pl.id ORDER BY n DESC LIMIT 8""", (text,)).fetchall() if len(text) >= 2 else []
+            GROUP BY pl.id ORDER BY n DESC LIMIT 8""",
+                (text,),
+            ).fetchall()
+            if len(text) >= 2
+            else []
+        )
         gazetteer = Gazetteer.load(app.models)
         found = gazetteer.search(text) if gazetteer else []
-        return {"library": [dict(r) for r in known],
-                "world": [{**f, "label": label({"town": f["name"], "region": f["region"], "country": f["country"]})} for f in found]}
+        return {
+            "library": [dict(r) for r in known],
+            "world": [
+                {
+                    **f,
+                    "label": label(
+                        {"town": f["name"], "region": f["region"], "country": f["country"]}
+                    ),
+                }
+                for f in found
+            ],
+        }
     if method == "set_location":
         ids = [int(i) for i in p.get("photoIds") or []][:5000]
         if not ids:

@@ -1,4 +1,5 @@
 """Push committed library changes to the desktop without idle polling."""
+
 import threading
 import time
 
@@ -36,7 +37,12 @@ class ChangeStream:
                 self._domains.clear()
             revision += 1
             try:
-                self._send({"event": "library-changed", "payload": {"revision": revision, "domains": domains}})
+                self._send(
+                    {
+                        "event": "library-changed",
+                        "payload": {"revision": revision, "domains": domains},
+                    }
+                )
             except (BrokenPipeError, OSError):
                 return
             next_delivery = time.monotonic() + self._interval

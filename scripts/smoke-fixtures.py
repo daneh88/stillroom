@@ -1,4 +1,5 @@
 """Construct disposable photographs for the installed desktop smoke test."""
+
 import json
 import shutil
 import sys
@@ -16,7 +17,9 @@ def make_face_review(destination):
     """
     portraits = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "faces"
     destination = Path(destination)
-    first, review, interim, later = (destination / name for name in ("First", "Review", "Interim", "Later"))
+    first, review, interim, later = (
+        destination / name for name in ("First", "Review", "Interim", "Later")
+    )
     for folder in (first, review, interim, later):
         folder.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(portraits / "indoors.jpg", first / "named-portrait.jpg")
@@ -29,7 +32,8 @@ def make_face_review(destination):
             (later / "later-print.jpg", 80, 25, 1),
         ):
             photo = mirrored.resize((side, side)).rotate(
-                angle, Image.Resampling.BICUBIC, fillcolor=(153, 156, 129))
+                angle, Image.Resampling.BICUBIC, fillcolor=(153, 156, 129)
+            )
             ImageEnhance.Contrast(photo).enhance(contrast).save(path, quality=88)
 
 
@@ -64,8 +68,12 @@ def make_supported_review(destination):
     library = Catalogue(data, project / "engine" / "models")
     library.close()
     portraits = project / "tests" / "fixtures"
-    examples = ((portraits / "faces/indoors.jpg", .51), (portraits / "faces/outdoors.jpg", .50),
-                (portraits / "faces/beach.jpg", .48), (portraits / "scenes/jo.webp", 1.0))
+    examples = (
+        (portraits / "faces/indoors.jpg", 0.51),
+        (portraits / "faces/outdoors.jpg", 0.50),
+        (portraits / "faces/beach.jpg", 0.48),
+        (portraits / "scenes/jo.webp", 1.0),
+    )
     with closing(connect(data / "catalogue.sqlite3")) as db, db:
         db.execute("INSERT INTO people(id,name) VALUES(1,'Alex'),(2,'')")
         for photo_id, (source, score) in enumerate(examples, 1):
@@ -73,21 +81,42 @@ def make_supported_review(destination):
             with Image.open(source) as picture:
                 picture.convert("RGB").save(path, quality=91)
             size, mtime = media.signature(path)
-            width, height, captured, fmt, thumb, phash, *_ = media.inspect_photo(path, path.stat().st_mtime)
+            width, height, captured, fmt, thumb, phash, *_ = media.inspect_photo(
+                path, path.stat().st_mtime
+            )
             digest = media.file_hash(path)
-            db.execute("""INSERT INTO photos(id,path,path_key,folder,folder_key,name,captured,hash,phash,width,height,bytes,mtime,format)
+            db.execute(
+                """INSERT INTO photos(id,path,path_key,folder,folder_key,name,captured,hash,phash,width,height,bytes,mtime,format)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (photo_id,str(path),media.key(path),str(destination),media.key(destination),path.name,
-                 captured,digest,phash,width,height,size,mtime,fmt))
+                (
+                    photo_id,
+                    str(path),
+                    media.key(path),
+                    str(destination),
+                    media.key(destination),
+                    path.name,
+                    captured,
+                    digest,
+                    phash,
+                    width,
+                    height,
+                    size,
+                    mtime,
+                    fmt,
+                ),
+            )
             vector = np.zeros(128, dtype="<f4")
-            vector[0], vector[photo_id] = score, (1 - score * score) ** .5
-            db.execute("""INSERT INTO faces(id,photo_id,person_id,embedding,x,y,w,h)
-                VALUES(?,?,?,?,0,0,1,1)""",(photo_id,photo_id,1 if photo_id<4 else 2,vector.tobytes()))
+            vector[0], vector[photo_id] = score, (1 - score * score) ** 0.5
+            db.execute(
+                """INSERT INTO faces(id,photo_id,person_id,embedding,x,y,w,h)
+                VALUES(?,?,?,?,0,0,1,1)""",
+                (photo_id, photo_id, 1 if photo_id < 4 else 2, vector.tobytes()),
+            )
             if photo_id < 4:
-                db.execute("INSERT INTO face_examples VALUES(?,'confirmed')",(photo_id,))
-            db.execute("INSERT INTO face_scans VALUES(?,?)",(photo_id,digest))
-            media.atomic_jpeg(thumb,data / "thumbs" / f"{photo_id}.jpg",85)
-            media.atomic_jpeg(thumb,data / "faces" / f"{photo_id}.jpg",85)
+                db.execute("INSERT INTO face_examples VALUES(?,'confirmed')", (photo_id,))
+            db.execute("INSERT INTO face_scans VALUES(?,?)", (photo_id, digest))
+            media.atomic_jpeg(thumb, data / "thumbs" / f"{photo_id}.jpg", 85)
+            media.atomic_jpeg(thumb, data / "faces" / f"{photo_id}.jpg", 85)
 
 
 def main(destination):
@@ -114,12 +143,15 @@ def main(destination):
     copies = destination / "Shared copies"
     copies.mkdir()
     for name in ("harbour", "fields"):
-        shutil.copyfile(destination / "Village life" / (name + ".jpg"), copies / (name + "-extra.jpg"))
+        shutil.copyfile(
+            destination / "Village life" / (name + ".jpg"), copies / (name + "-extra.jpg")
+        )
     with Image.open(destination / "Coastal walks/coast.jpg") as image:
         export_date = image.getexif()
         export_date[306] = export_date[36867] = "2025:09:11 10:20:00"
         image.resize((239, 212), Image.Resampling.LANCZOS).save(
-            copies / "coast-small.jpg", quality=81, exif=export_date)
+            copies / "coast-small.jpg", quality=81, exif=export_date
+        )
     print(json.dumps({"total": len(list(destination.rglob("*.jpg")))}))
 
 

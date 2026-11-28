@@ -1,4 +1,5 @@
 """Photo locations: GPS metadata, offline place names, manual fixes and the back-fill."""
+
 import os
 import sys
 import tempfile
@@ -61,15 +62,21 @@ class ParsingTests(unittest.TestCase):
         self.assertIsNone(self.read(photo(self.dir / "zero.jpg", 0.0, 0.0)))
         self.assertIsNone(self.read(photo(self.dir / "none.jpg")))
         exif = Image.Exif()
-        exif.get_ifd(places.GPS_IFD).update({1: "N", 2: (Fraction(95), Fraction(0), Fraction(0)), 3: "E", 4: (1, 2, 3)})
+        exif.get_ifd(places.GPS_IFD).update(
+            {1: "N", 2: (Fraction(95), Fraction(0), Fraction(0)), 3: "E", 4: (1, 2, 3)}
+        )
         self.assertIsNone(places.read_gps(exif))
 
     def test_iso6709_and_xmp_dates(self):
-        self.assertEqual(places.read_iso6709("+51.5074-000.1278+010.500/"), (51.5074, -0.1278, 10.5))
+        self.assertEqual(
+            places.read_iso6709("+51.5074-000.1278+010.500/"), (51.5074, -0.1278, 10.5)
+        )
         self.assertEqual(places.read_iso6709(b"-33.8688+151.2093/")[:2], (-33.8688, 151.2093))
         self.assertIsNone(places.read_iso6709("+00.0000+000.0000/"))
         self.assertIsNone(places.read_iso6709("not a place"))
-        xmp = b'<x:xmpmeta><rdf:Description photoshop:DateCreated="2014-06-21T09:15:02"/></x:xmpmeta>'
+        xmp = (
+            b'<x:xmpmeta><rdf:Description photoshop:DateCreated="2014-06-21T09:15:02"/></x:xmpmeta>'
+        )
         path = photo(self.dir / "xmp.jpg", xmp=xmp)
         with Image.open(path) as image:
             self.assertEqual(media.capture_date(image, 0), "2014-06-21T09:15:02")
@@ -99,7 +106,11 @@ class LibraryTests(unittest.TestCase):
         return self.library.request(method, params)
 
     def finish(self):
-        return wait_for(lambda: (lambda s: s if s["job"]["state"] in ("idle", "error") else None)(self.call("status")))
+        return wait_for(
+            lambda: (lambda s: s if s["job"]["state"] in ("idle", "error") else None)(
+                self.call("status")
+            )
+        )
 
     def ingest(self):
         self.call("import", path=str(self.source), mode="index")
@@ -111,14 +122,20 @@ class LibraryTests(unittest.TestCase):
         photo(self.source / "kitchen.jpg", taken="2020:02:02 08:00:00")
         self.ingest()
         summary = self.call("places_summary")
-        self.assertEqual({c["country"] for c in summary["countries"]}, {"United Kingdom", "Australia"})
+        self.assertEqual(
+            {c["country"] for c in summary["countries"]}, {"United Kingdom", "Australia"}
+        )
         self.assertEqual(summary["missing"], 1)
         self.assertEqual(len(self.call("map_points")["points"]), 2)
         found = self.call("photos", query="Australia")
         self.assertEqual([p["name"] for p in found["items"]], ["harbour.jpg"])
         uk = next(p for p in summary["places"] if p["country"] == "United Kingdom")
-        self.assertEqual([p["name"] for p in self.call("photos", place=uk["id"])["items"]], ["cove.jpg"])
-        self.assertEqual([p["name"] for p in self.call("photos", located=False)["items"]], ["kitchen.jpg"])
+        self.assertEqual(
+            [p["name"] for p in self.call("photos", place=uk["id"])["items"]], ["cove.jpg"]
+        )
+        self.assertEqual(
+            [p["name"] for p in self.call("photos", located=False)["items"]], ["kitchen.jpg"]
+        )
         kitchen = self.call("photos", located=False)["items"][0]["id"]
         self.call("set_location", photoIds=[kitchen], lat=38.7223, lon=-9.1393)
         self.assertIn("Portugal", {c["country"] for c in self.call("places_summary")["countries"]})
@@ -127,7 +144,9 @@ class LibraryTests(unittest.TestCase):
         self.call("rescan")
         self.finish()
         with closing(connect(self.library.database)) as db:
-            row = db.execute("SELECT source,lat FROM photo_locations WHERE photo_id=?", (kitchen,)).fetchone()
+            row = db.execute(
+                "SELECT source,lat FROM photo_locations WHERE photo_id=?", (kitchen,)
+            ).fetchone()
         self.assertEqual((row[0], round(row[1], 2)), ("manual", 38.72))
         self.call("set_location", photoIds=[kitchen], clear=True)
         self.assertEqual(self.call("places_summary")["missing"], 1)
@@ -144,7 +163,10 @@ class LibraryTests(unittest.TestCase):
             db.execute("UPDATE photos SET captured=? WHERE id=?", (fallback, pid))
             self.library.metadata.done = False
         self.library.wake.set()
-        wait_for(lambda: self.call("places_summary")["pending"] == 0 and self.call("places_summary")["countries"])
+        wait_for(
+            lambda: self.call("places_summary")["pending"] == 0
+            and self.call("places_summary")["countries"]
+        )
         self.assertEqual(self.call("places_summary")["countries"][0]["country"], "Spain")
         self.assertEqual(self.call("photos")["items"][0]["captured"], "2016-05-01T10:00:00")
 

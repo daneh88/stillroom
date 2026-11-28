@@ -1,52 +1,136 @@
 /* Stillroom design tokens. Every colour, size, radius, shadow and timing in the
    interface comes from here; dark mode only redefines these values. */
-:root{
- color-scheme:light;
- /* Surfaces, from the canvas up */
- --paper:#faf9f6;--panel:#f3f4ef;--sunken:#eceee8;--raised:#ffffff;--soft:#f4f5f0;
- --hover:#e9ece4;--tint:#e2eadd;--tint-strong:#d3dfcd;--media:#e5e8e0;--stage:#101412;
- --translucent:rgba(250,249,246,.82);--selected:#ffffff;
- --map-water:#dce7e6;--map-land:#f7f5ee;--map-border:#cfd3c4;--map-coast:#b9c5bd;--map-label:#4d564f;--map-country:#7f8a80;--map-halo:#f7f5ee;
- /* Text */
- --ink:#1d2520;--ink-2:#36443b;--muted:#5f695f;--faint:#8b958b;
- /* Lines */
- --line:#e1e4db;--line-strong:#c8cfc2;
- /* Forest accent */
- --green:#315749;--accent:#315749;--accent-hover:#26473a;--accent-ink:#2f5a48;--accent-line:#5d8569;--on-accent:#ffffff;
- --focus:#5a8a6e;
- /* Status */
- --red:#95432e;--danger:#95432e;--danger-hover:#7a3523;--danger-bg:#f9ede6;--danger-line:#e5c8b6;--danger-ink:#7a3d2c;
- --warn:#ae8955;--ok:#5f9469;
- /* Type */
- --sans:"Stillroom Sans","Segoe UI",sans-serif;--serif:"Stillroom Serif",Georgia,serif;
- --fs-2xs:11px;--fs-xs:12px;--fs-sm:13px;--fs-body:14px;--fs-base:15px;--fs-md:17px;--fs-lg:20px;--fs-xl:28px;--fs-2xl:38px;
- --fs-display:clamp(42px,3.7vw,58px);
- /* Shape and depth */
- --r-xs:4px;--r-sm:6px;--r-md:8px;--r-lg:12px;--r-xl:16px;--r-pill:999px;
- --shadow-1:0 1px 2px rgba(22,34,27,.06),0 1px 1px rgba(22,34,27,.04);
- --shadow-2:0 2px 6px rgba(22,34,27,.07),0 8px 20px -6px rgba(22,34,27,.10);
- --shadow-3:0 10px 24px -8px rgba(22,34,27,.18),0 28px 64px -16px rgba(22,34,27,.24);
- --ring:0 0 0 3px rgba(90,138,110,.28);
- /* Motion */
- --ease:cubic-bezier(.2,.7,.2,1);--ease-out:cubic-bezier(.16,1,.3,1);
- --t-fast:120ms;--t-med:200ms;--t-slow:280ms;
+:root {
+  color-scheme: light;
+  /* Surfaces, from the canvas up */
+  --paper: #faf9f6;
+  --panel: #f3f4ef;
+  --sunken: #eceee8;
+  --raised: #ffffff;
+  --soft: #f4f5f0;
+  --hover: #e9ece4;
+  --tint: #e2eadd;
+  --tint-strong: #d3dfcd;
+  --media: #e5e8e0;
+  --stage: #101412;
+  --translucent: rgba(250, 249, 246, 0.82);
+  --selected: #ffffff;
+  --map-water: #dce7e6;
+  --map-land: #f7f5ee;
+  --map-border: #cfd3c4;
+  --map-coast: #b9c5bd;
+  --map-label: #4d564f;
+  --map-country: #7f8a80;
+  --map-halo: #f7f5ee;
+  /* Text */
+  --ink: #1d2520;
+  --ink-2: #36443b;
+  --muted: #5f695f;
+  --faint: #8b958b;
+  /* Lines */
+  --line: #e1e4db;
+  --line-strong: #c8cfc2;
+  /* Forest accent */
+  --green: #315749;
+  --accent: #315749;
+  --accent-hover: #26473a;
+  --accent-ink: #2f5a48;
+  --accent-line: #5d8569;
+  --on-accent: #ffffff;
+  --focus: #5a8a6e;
+  /* Status */
+  --red: #95432e;
+  --danger: #95432e;
+  --danger-hover: #7a3523;
+  --danger-bg: #f9ede6;
+  --danger-line: #e5c8b6;
+  --danger-ink: #7a3d2c;
+  --warn: #ae8955;
+  --ok: #5f9469;
+  /* Type */
+  --sans: 'Stillroom Sans', 'Segoe UI', sans-serif;
+  --serif: 'Stillroom Serif', Georgia, serif;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-body: 14px;
+  --fs-base: 15px;
+  --fs-md: 17px;
+  --fs-lg: 20px;
+  --fs-xl: 28px;
+  --fs-2xl: 38px;
+  --fs-display: clamp(42px, 3.7vw, 58px);
+  /* Shape and depth */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+  --shadow-1: 0 1px 2px rgba(22, 34, 27, 0.06), 0 1px 1px rgba(22, 34, 27, 0.04);
+  --shadow-2: 0 2px 6px rgba(22, 34, 27, 0.07), 0 8px 20px -6px rgba(22, 34, 27, 0.1);
+  --shadow-3: 0 10px 24px -8px rgba(22, 34, 27, 0.18), 0 28px 64px -16px rgba(22, 34, 27, 0.24);
+  --ring: 0 0 0 3px rgba(90, 138, 110, 0.28);
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-fast: 120ms;
+  --t-med: 200ms;
+  --t-slow: 280ms;
 }
-:root[data-theme=dark],dialog:has(>.lightbox){
- color-scheme:dark;
- /* Near-neutral charcoal so photographs keep their own colour. */
- --paper:#121513;--panel:#161a17;--sunken:#1d211e;--raised:#1c201d;--soft:#1f2420;
- --hover:#252b27;--tint:#24352b;--tint-strong:#2d4436;--media:#1f2421;--stage:#0a0c0b;
- --translucent:rgba(18,21,19,.80);--selected:#262c28;
- --map-water:#0d1414;--map-land:#1f2522;--map-border:#38403b;--map-coast:#2f3a35;--map-label:#c7cfc8;--map-country:#8f9a92;--map-halo:#1f2522;
- --ink:#edf2e9;--ink-2:#d0d8cf;--muted:#a3aca4;--faint:#78827a;
- --line:#2a302c;--line-strong:#3c443e;
- --green:#93cfa8;--accent:#3e7257;--accent-hover:#4a8165;--accent-ink:#9dd4b1;--accent-line:#6aa47f;--on-accent:#ffffff;
- --focus:#8fcaa4;
- --red:#ffb59f;--danger:#b4553d;--danger-hover:#c4644b;--danger-bg:#3a2722;--danger-line:#6e4c40;--danger-ink:#ffc4ad;
- --warn:#d6ad73;--ok:#86c194;
- --shadow-1:0 1px 2px rgba(0,0,0,.35);
- --shadow-2:0 0 0 1px rgba(255,255,255,.04),0 6px 18px -6px rgba(0,0,0,.55);
- --shadow-3:0 0 0 1px rgba(255,255,255,.05),0 24px 60px -12px rgba(0,0,0,.7);
- --ring:0 0 0 3px rgba(143,202,164,.30);
+:root[data-theme='dark'],
+dialog:has(> .lightbox) {
+  color-scheme: dark;
+  /* Near-neutral charcoal so photographs keep their own colour. */
+  --paper: #121513;
+  --panel: #161a17;
+  --sunken: #1d211e;
+  --raised: #1c201d;
+  --soft: #1f2420;
+  --hover: #252b27;
+  --tint: #24352b;
+  --tint-strong: #2d4436;
+  --media: #1f2421;
+  --stage: #0a0c0b;
+  --translucent: rgba(18, 21, 19, 0.8);
+  --selected: #262c28;
+  --map-water: #0d1414;
+  --map-land: #1f2522;
+  --map-border: #38403b;
+  --map-coast: #2f3a35;
+  --map-label: #c7cfc8;
+  --map-country: #8f9a92;
+  --map-halo: #1f2522;
+  --ink: #edf2e9;
+  --ink-2: #d0d8cf;
+  --muted: #a3aca4;
+  --faint: #78827a;
+  --line: #2a302c;
+  --line-strong: #3c443e;
+  --green: #93cfa8;
+  --accent: #3e7257;
+  --accent-hover: #4a8165;
+  --accent-ink: #9dd4b1;
+  --accent-line: #6aa47f;
+  --on-accent: #ffffff;
+  --focus: #8fcaa4;
+  --red: #ffb59f;
+  --danger: #b4553d;
+  --danger-hover: #c4644b;
+  --danger-bg: #3a2722;
+  --danger-line: #6e4c40;
+  --danger-ink: #ffc4ad;
+  --warn: #d6ad73;
+  --ok: #86c194;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 6px 18px -6px rgba(0, 0, 0, 0.55);
+  --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 24px 60px -12px rgba(0, 0, 0, 0.7);
+  --ring: 0 0 0 3px rgba(143, 202, 164, 0.3);
 }
-@media(prefers-reduced-motion:reduce){:root{--t-fast:0ms;--t-med:0ms;--t-slow:0ms}}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-fast: 0ms;
+    --t-med: 0ms;
+    --t-slow: 0ms;
+  }
+}

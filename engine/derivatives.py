@@ -1,4 +1,5 @@
 """Rebuild thumbnails and face crops at display resolution during idle scanner time."""
+
 import contextlib
 from pathlib import Path
 
@@ -35,8 +36,10 @@ class Upgrade:
 
     def _save(self, db, cursor):
         with db:
-            db.execute("INSERT OR REPLACE INTO settings VALUES('derivatives',?)",
-                       (f"{VERSION}:{'done' if cursor is None else cursor}",))
+            db.execute(
+                "INSERT OR REPLACE INTO settings VALUES('derivatives',?)",
+                (f"{VERSION}:{'done' if cursor is None else cursor}",),
+            )
 
     def step(self, db):
         if self.done:
@@ -47,8 +50,9 @@ class Upgrade:
         if cursor is None:
             self.done = True
             return False
-        rows = db.execute("SELECT * FROM photos WHERE available=1 AND id>? ORDER BY id LIMIT ?",
-                          (cursor, BATCH)).fetchall()
+        rows = db.execute(
+            "SELECT * FROM photos WHERE available=1 AND id>? ORDER BY id LIMIT ?", (cursor, BATCH)
+        ).fetchall()
         if not rows:
             self._save(db, None)
             self.done = True
@@ -69,6 +73,7 @@ class Upgrade:
     def refresh(self, db, row):
         """Rewrite one photo's derivatives when the original can supply more pixels."""
         from catalogue import checked_file
+
         changed = set()
         original = max(row["width"] or 0, row["height"] or 0)
         thumb = self.app.data / "thumbs" / f"{row['id']}.jpg"
@@ -79,12 +84,21 @@ class Upgrade:
             if image is not None and max(image.size) > current:
                 media.atomic_jpeg(image, thumb, 86)
                 changed.add("photos")
-        scan = db.execute("SELECT content_hash FROM face_scans WHERE photo_id=?", (row["id"],)).fetchone()
+        scan = db.execute(
+            "SELECT content_hash FROM face_scans WHERE photo_id=?", (row["id"],)
+        ).fetchone()
         if scan and scan[0] == row["hash"]:
-            boxes = db.execute("SELECT id,x,y,w,h FROM faces WHERE photo_id=?", (row["id"],)).fetchall()
+            boxes = db.execute(
+                "SELECT id,x,y,w,h FROM faces WHERE photo_id=?", (row["id"],)
+            ).fetchall()
             # Only crops that hit the old 320px cap can gain detail.
-            small = [face for face in boxes
-                     if OLD_CROP <= _largest_edge(self.app.data / "faces" / f"{face[0]}.jpg") < faces.CROP_SIZE]
+            small = [
+                face
+                for face in boxes
+                if OLD_CROP
+                <= _largest_edge(self.app.data / "faces" / f"{face[0]}.jpg")
+                < faces.CROP_SIZE
+            ]
             if small:
                 image = media.read_image(checked_file(row), 2048)
                 if self.crops is None:

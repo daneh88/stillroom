@@ -1,4 +1,5 @@
 """Watch indexed originals while the desktop is open; copy imports are explicit."""
+
 import contextlib
 import logging
 import sqlite3
@@ -44,7 +45,9 @@ class SourceWatcher:
         self.condition = threading.Condition()
         self.closed = False
         self.observer.start()
-        self.thread = threading.Thread(target=self._run, name="stillroom-folder-changes", daemon=True)
+        self.thread = threading.Thread(
+            target=self._run, name="stillroom-folder-changes", daemon=True
+        )
         self.thread.start()
         self.refresh_sources()
 

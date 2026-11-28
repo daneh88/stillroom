@@ -1,0 +1,4 @@
+# Formatter settings only. The worker's runtime dependencies are in engine/requirements.txt.
+[tool.black]
+line-length = 100
+target-version = ["py311"]

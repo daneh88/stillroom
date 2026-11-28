@@ -7,7 +7,9 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "format": "prettier --write \"src/**/*.{svelte,ts,css}\" \"scripts/*.cjs\" *.ts *.js",
+    "format:check": "prettier --check \"src/**/*.{svelte,ts,css}\" \"scripts/*.cjs\" *.ts *.js"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
@@ -21,6 +23,8 @@
     "@tsconfig/svelte": "^5.0.0",
     "@types/node": "^24.0.0",
     "@types/topojson-client": "3.1.5",
+    "prettier": "3.6.2",
+    "prettier-plugin-svelte": "3.4.0",
     "svelte-check": "^4.0.0",
     "typescript": "^5.0.0",
     "vite": "^7.0.0"

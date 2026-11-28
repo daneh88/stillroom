@@ -247,7 +247,11 @@ fn window_material(window: tauri::WebviewWindow, dark: bool) -> String {
     {
         use tauri::window::{Effect, EffectsBuilder};
         if windows_version::OsVersion::current().build >= 22000 {
-            let effect = if dark { Effect::MicaDark } else { Effect::MicaLight };
+            let effect = if dark {
+                Effect::MicaDark
+            } else {
+                Effect::MicaLight
+            };
             if window
                 .set_effects(EffectsBuilder::new().effect(effect).build())
                 .is_ok()
@@ -336,7 +340,7 @@ fn main() {
             let parsed = media_path(request.uri().path());
             tauri::async_runtime::spawn_blocking(move || {
                 if let (Some(backend), Some(("video", id))) = (state.as_ref(), parsed) {
-                    responder.respond(movie::respond(backend,id,&request));
+                    responder.respond(movie::respond(backend, id, &request));
                     return;
                 }
                 let bytes = state.and_then(|s| {
@@ -355,7 +359,12 @@ fn main() {
                 responder.respond(reply);
             });
         })
-        .invoke_handler(tauri::generate_handler![api, pick_folder, reveal_photo, window_material]);
+        .invoke_handler(tauri::generate_handler![
+            api,
+            pick_folder,
+            reveal_photo,
+            window_material
+        ]);
     builder
         .run(context)
         .expect("Stillroom could not initialise its desktop window");

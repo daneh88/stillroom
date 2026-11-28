@@ -1,4 +1,5 @@
 """Image decoding, cached derivatives and verified, non-destructive imports."""
+
 import contextlib
 import os
 import re
@@ -18,7 +19,19 @@ register_heif_opener()
 # Grid thumbnails stay sharp on 200% displays; similarity is still measured at 560px.
 THUMB_SIZE = 1024
 SIMILARITY_SIZE = 560
-EXTENSIONS = {".jpg", ".jpeg", ".jpe", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".heic", ".heif"} | set(video_media.FORMATS)
+EXTENSIONS = {
+    ".jpg",
+    ".jpeg",
+    ".jpe",
+    ".png",
+    ".webp",
+    ".tif",
+    ".tiff",
+    ".bmp",
+    ".gif",
+    ".heic",
+    ".heif",
+} | set(video_media.FORMATS)
 
 
 def key(path):
@@ -27,7 +40,9 @@ def key(path):
 
 def reparse(path):
     info = path.lstat()
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
 
 
 def signature(path):
@@ -58,24 +73,38 @@ def guarded_original(row, *, allow_delete):
         import pywintypes
         import win32con
         import win32file
+
         share = win32con.FILE_SHARE_READ | (win32con.FILE_SHARE_DELETE if allow_delete else 0)
         try:
-            handle = win32file.CreateFile(str(path),win32con.GENERIC_READ,share,None,
-                                          win32con.OPEN_EXISTING,win32file.FILE_FLAG_OPEN_REPARSE_POINT,None)
+            handle = win32file.CreateFile(
+                str(path),
+                win32con.GENERIC_READ,
+                share,
+                None,
+                win32con.OPEN_EXISTING,
+                win32file.FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )
         except pywintypes.error as error:
-            raise OSError(error.winerror,error.strerror,str(path)) from error
-        stream = os.fdopen(msvcrt.open_osfhandle(handle.Detach(),os.O_RDONLY|os.O_BINARY),"rb")
+            raise OSError(error.winerror, error.strerror, str(path)) from error
+        stream = os.fdopen(msvcrt.open_osfhandle(handle.Detach(), os.O_RDONLY | os.O_BINARY), "rb")
     else:
         stream = path.open("rb")
     with stream:
         info = os.fstat(stream.fileno())
-        if (info.st_size,info.st_mtime_ns) != (row["bytes"],row["mtime"]) or not os.path.samestat(path.stat(),info) or stream_hash(stream) != row["hash"]:
+        if (
+            (info.st_size, info.st_mtime_ns) != (row["bytes"], row["mtime"])
+            or not os.path.samestat(path.stat(), info)
+            or stream_hash(stream) != row["hash"]
+        ):
             raise ValueError("A file changed since it was indexed. Review a fresh comparison.")
-        yield path,stream
+        yield path, stream
 
 
 DATE_TEXT = re.compile(r"(\d{4})[:-](\d{2})[:-](\d{2})[T ](\d{2}):(\d{2}):(\d{2})")
-XMP_DATES = re.compile(rb"(?:exif:DateTimeOriginal|photoshop:DateCreated|xmp:CreateDate)\s*(?:=\s*[\"']|>)\s*([0-9:T -]{19})")
+XMP_DATES = re.compile(
+    rb"(?:exif:DateTimeOriginal|photoshop:DateCreated|xmp:CreateDate)\s*(?:=\s*[\"']|>)\s*([0-9:T -]{19})"
+)
 
 
 def _parse_date(raw):
@@ -112,6 +141,7 @@ def capture_date(image, fallback):
     if found:
         return found
     import places
+
     found = places.gps_datetime(exif)
     if found:
         return found
@@ -124,10 +154,10 @@ def rgb_image(source, max_size):
         # draft() uses BOTH dimensions when picking the JPEG decoder's 1/2,
         # 1/4 or 1/8 scale. A square target unnecessarily fully decodes ordinary
         # 4:3 phone photos (e.g. 4000x3000 for a 1600px face preview).
-        factor = min(1.0,max_size/max(source.size))
-        source.draft("RGB",tuple(max(1,int(edge*factor)) for edge in source.size))
-    orientation = source.getexif().get(274,1)
-    upright = ImageOps.exif_transpose(source) if orientation in range(2,9) else source
+        factor = min(1.0, max_size / max(source.size))
+        source.draft("RGB", tuple(max(1, int(edge * factor)) for edge in source.size))
+    orientation = source.getexif().get(274, 1)
+    upright = ImageOps.exif_transpose(source) if orientation in range(2, 9) else source
     upright.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
     if "A" in upright.getbands() or "transparency" in upright.info:
         rgba = upright.convert("RGBA")
@@ -144,7 +174,7 @@ def read_image(path, size):
 
 def inspect_photo(path, fallback):
     if path.suffix.lower() in video_media.FORMATS:
-        return video_media.inspect_movie(path,fallback)
+        return video_media.inspect_movie(path, fallback)
     with Image.open(path) as source:
         width, height = source.size
         if source.getexif().get(274) in (5, 6, 7, 8):
@@ -153,6 +183,7 @@ def inspect_photo(path, fallback):
         fmt = source.format or path.suffix[1:].upper()
         content_id = video_media.still_identifier(source)
         import places
+
         location = places.read_gps(source.getexif())
         preview = rgb_image(source, THUMB_SIZE)
     measured = preview.copy()
@@ -163,7 +194,18 @@ def inspect_photo(path, fallback):
     threshold = np.median(dct[1:])
     phash = int.from_bytes(np.packbits(dct > threshold).tobytes(), "big")
     colour = tiny.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
-    return (width, height, captured, fmt, preview, f"{phash:016x}", bytes(colour), None, content_id, location)
+    return (
+        width,
+        height,
+        captured,
+        fmt,
+        preview,
+        f"{phash:016x}",
+        bytes(colour),
+        None,
+        content_id,
+        location,
+    )
 
 
 def atomic_jpeg(image, target, quality):
@@ -218,7 +260,7 @@ def verified_copy(source, destination, captured, digest, token):
                 if os.name == "nt":
                     os.rename(staged, target)  # Windows never replaces an existing target here.
                 else:
-                    os.link(staged, target)   # Atomic no-replace publication on POSIX.
+                    os.link(staged, target)  # Atomic no-replace publication on POSIX.
                 return target
             except FileExistsError:
                 continue

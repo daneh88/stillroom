@@ -1,4 +1,5 @@
 """Session snapshots of the suggestions the owner chose to confirm together."""
+
 from collections import Counter
 from dataclasses import dataclass
 from hashlib import blake2s
@@ -48,7 +49,9 @@ class MatchBatches:
         """Read one consistent ranking in the caller's read transaction."""
         eligible, conflicts = _eligible_faces(db, person_id)
         now = monotonic()
-        self.batches = {token: batch for token, batch in self.batches.items() if batch.expires > now}
+        self.batches = {
+            token: batch for token, batch in self.batches.items() if batch.expires > now
+        }
         if len(self.batches) >= self.MAX_BATCHES:
             del self.batches[next(iter(self.batches))]
         token = token_urlsafe(24)
@@ -65,9 +68,16 @@ class MatchBatches:
 
         with db:
             current = set()
-            if batch.faces and db.execute("SELECT 1 FROM people WHERE id=? AND name<>''", (person_id,)).fetchone():
+            if (
+                batch.faces
+                and db.execute(
+                    "SELECT 1 FROM people WHERE id=? AND name<>''", (person_id,)
+                ).fetchone()
+            ):
                 current, _ = _eligible_faces(db, person_id)
-            assignments = [(face, source) for face, _, source, _ in batch.faces.intersection(current)]
+            assignments = [
+                (face, source) for face, _, source, _ in batch.faces.intersection(current)
+            ]
             face_matching.confirm_faces(db, person_id, assignments)
             receipt = {"accepted": len(assignments), "skipped": len(batch.faces) - len(assignments)}
         # Publish only after COMMIT succeeds. A retry can never reapply a saved

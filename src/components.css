@@ -615,11 +615,22 @@ progress::-webkit-progress-value {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 25%, transparent);
 }
 .tabs {
+  display: flex;
   gap: 24px;
-  border-bottom-color: var(--line);
+  border-bottom: 1px solid var(--line);
+  margin: -6px 0 24px;
 }
 .tabs button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0 0 12px;
+  margin-bottom: -1px;
   font-size: var(--fs-body);
+  font-weight: 570;
   color: var(--muted);
   transition:
     color var(--t-fast) var(--ease),
@@ -633,6 +644,8 @@ progress::-webkit-progress-value {
   border-bottom-color: var(--accent);
 }
 .tabs span {
+  font-size: var(--fs-xs);
+  padding: 1px 7px;
   background: var(--sunken);
   border-radius: var(--r-pill);
   color: var(--muted);
@@ -835,35 +848,6 @@ dialog:has(> .lightbox) {
 }
 dialog:has(> .lightbox) .light-image {
   height: min(72vh, 860px);
-}
-/* Appearance choices read as one segmented control. */
-.setting-options {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--r-md);
-  background: var(--sunken);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.setting-options .soft-btn {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  min-height: 30px;
-  padding: 5px 12px;
-  color: var(--muted);
-}
-.setting-options .soft-btn:hover:enabled {
-  background: transparent;
-  color: var(--ink);
-  transform: none;
-}
-.setting-options .soft-btn[aria-pressed='true'] {
-  background: var(--raised);
-  color: var(--ink);
-  box-shadow:
-    var(--shadow-1),
-    0 0 0 1px var(--line);
 }
 /* Search fields keep their single rounded box inside dialogs too. */
 dialog .search-box input {

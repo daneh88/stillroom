@@ -23,29 +23,12 @@
 .settings-form .modal-heading {
   margin: 0;
 }
-.setting-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.setting-options button[aria-pressed='true'] {
-  border-color: var(--accent-line);
-  background: var(--tint);
-  color: var(--ink);
-}
 .settings-form p {
   margin: 5px 0 10px;
   color: var(--muted);
 }
 .transfer-tabs {
-  display: flex;
-  gap: 8px;
   margin-bottom: 14px;
-}
-.transfer-tabs button[aria-pressed='true'] {
-  color: var(--accent-ink);
-  border-color: var(--accent-line);
-  background: var(--tint);
 }
 .transfer-path {
   overflow-wrap: anywhere;

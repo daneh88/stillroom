@@ -4,6 +4,7 @@
   export let value: string;
   export let options: { value: string; label: string }[];
   export let change: (value: string) => void;
+  export let disabled = false;
   let group: HTMLDivElement;
   function key(event: KeyboardEvent, index: number) {
     const step =
@@ -28,6 +29,7 @@
       data-value={option.value}
       aria-checked={value === option.value}
       tabindex={value === option.value ? 0 : -1}
+      {disabled}
       on:click={() => change(option.value)}
       on:keydown={(e) => key(e, i)}>{option.label}</button
     >

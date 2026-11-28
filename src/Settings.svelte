@@ -4,6 +4,7 @@
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
   import Transfer from './Transfer.svelte';
+  import Segmented from './Segmented.svelte';
   export let close: () => void;
   export let revision: number;
   export let restored: () => void;
@@ -13,7 +14,11 @@
   let ocr:
     | { enabled: boolean; total: number; done: number; errors: number; problem: string }
     | undefined;
-  const themes: Theme[] = ['system', 'light', 'dark'];
+  const themes: { value: Theme; label: string }[] = [
+    { value: 'system', label: 'Follow Windows' },
+    { value: 'light', label: 'Light' },
+    { value: 'dark', label: 'Dark' },
+  ];
   function choose(value: Theme) {
     theme = value;
     setTheme(value);
@@ -48,14 +53,12 @@
       ></header
     >
     <fieldset
-      ><legend>Appearance</legend><div class="setting-options"
-        >{#each themes as value}<button
-            class="soft-btn"
-            aria-pressed={value === theme}
-            on:click={() => choose(value)}
-            >{value === 'system' ? 'Follow Windows' : value === 'light' ? 'Light' : 'Dark'}</button
-          >{/each}</div
-      ></fieldset
+      ><legend>Appearance</legend><Segmented
+        label="Appearance"
+        value={theme}
+        options={themes}
+        change={(value) => choose(value as Theme)}
+      /></fieldset
     >
     <fieldset
       ><legend>Text inside photos</legend>

@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { call, explain } from './api';
   import FolderField from './FolderField.svelte';
+  import Segmented from './Segmented.svelte';
   export let albumId = 0;
   export let restored: () => void = () => {};
   type Operation = 'backup' | 'restore' | 'export';
@@ -132,17 +133,16 @@
 </script>
 
 {#if !albumId}<div class="transfer-tabs"
-    ><button
-      class="soft-btn"
-      aria-pressed={operation === 'backup'}
+    ><Segmented
+      label="Library transfer"
+      value={operation}
+      options={[
+        { value: 'backup', label: 'Back up' },
+        { value: 'restore', label: 'Restore' },
+      ]}
       disabled={busy || applying}
-      on:click={() => select('backup')}>Back up</button
-    ><button
-      class="soft-btn"
-      aria-pressed={operation === 'restore'}
-      disabled={busy || applying}
-      on:click={() => select('restore')}>Restore</button
-    ></div
+      change={(value) => select(value as Operation)}
+    /></div
   >{/if}
 <div class="transfer-form">
   {#if operation === 'backup'}

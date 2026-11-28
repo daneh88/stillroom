@@ -33,6 +33,7 @@ try {
     if (!$EngineOnly) {
         Invoke-Checked { npm.cmd ci --no-audit --no-fund }
         Invoke-Checked { npm.cmd run check }
+        Invoke-Checked { npm.cmd test }
         Invoke-Checked { npm.cmd run tauri -- build --bundles nsis }
     }
 } finally { Pop-Location }

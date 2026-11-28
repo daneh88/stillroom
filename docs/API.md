@@ -76,7 +76,7 @@ The 1.5 worker adds the following operations. The existing album, photo and pers
 | Timeline | `timeline_index` returns dates, ordered IDs and optional stacks for the current query. `timeline_items` retrieves details by ID. `set_photo_flag` sets favourite or archive state, `set_stack_pick` changes the cover and `correct_photo_dates` records non-destructive date corrections. |
 | Smart rules | Album writes and timeline filters accept `personIds`, `peopleMode` (any/all), `tags`, `dateFrom` and `dateTo`. Dates are inclusive. All selected tags are required. A manual include or exclusion takes precedence over the album rule. |
 | Local OCR | `ocr_configure {enabled}` controls local text indexing. `ocr_status` reports progress and recognition errors. Existing photo queries can search indexed words. |
-| Storage | `library_backup`, `library_restore` and `album_export` start background transfers. `storage_status` returns progress, errors or a completion receipt. `backup_info` reads a backup manifest. `apply_restore` opens a prepared catalogue. `cancel_prepared_restore` discards a preparation before application begins. |
+| Storage | `library_backup`, `library_restore` and `album_export` start background transfers. `storage_status` returns progress, errors or a completion receipt. `backup_info` reads a backup manifest. `apply_restore` opens a prepared catalogue. `cancel_prepared_restore` discards a preparation before application begins. A backup made by a newer Stillroom (a higher catalogue schema version) is refused before anything is copied. |
 | Phone and video | `phone_start {path}`, `phone_status` and `phone_stop` control an explicitly opened transfer session. The local movie protocol serves byte ranges through a catalogue ID. |
 
 ## Places and memories
@@ -104,3 +104,7 @@ The desktop starts the worker with `--events`. Interleaved `library-changed` eve
 The native folder picker returns an absolute directory path or null. `reveal_photo` opens the containing directory in Explorer using a catalogue photo ID. The local media protocol serves `thumb/{photoId}`, `preview/{photoId}` and `face/{faceId}`. Call `photo` to prepare a preview before displaying it.
 
 The worker watches indexed sources while the desktop is open. Its internal `rescan_root` request takes `{id}` and returns `{ok:true,queued}`. A busy or missing source yields `queued:false`. Copy sources are imported explicitly.
+
+## Catalogue schema version
+
+The catalogue stores its schema version in SQLite's `PRAGMA user_version` (`engine/schema_version.py`). Version 1 is the Stillroom 1.7 schema, and catalogues from earlier releases read as 0 and are stamped on open. A worker that finds a higher version opens nothing, changes nothing and answers every request with an error that names the problem, so the desktop shows it instead of relaunching the worker. New tables added with `CREATE TABLE IF NOT EXISTS` need no new version; bump it only when an older Stillroom would misread the catalogue.

@@ -15,6 +15,7 @@ import storage
 import text_index
 import derivatives
 import places
+import schema_version
 import memories
 import people_review
 import media
@@ -246,6 +247,10 @@ def recycle_checked(db, selected, kept):
     db.commit()
 
 
+NEWER_LIBRARY = (
+    "This library was last opened by a newer version of Stillroom. "
+    "Install that version or newer to open it. Nothing has been changed."
+)
 # Methods that queue or release scanner work, so the background thread wakes at once.
 WAKES_SCANNER = {"import", "phone_start", "rescan", "rescan_root", "pause", "resume"}
 ALBUM_METHODS = (
@@ -284,6 +289,7 @@ class Catalogue:
             folder.mkdir(parents=True, exist_ok=True)
         self.database = self.data / "catalogue.sqlite3"
         with contextlib.closing(connect(self.database)) as db:
+            schema_version.require_supported(db, NEWER_LIBRARY)
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
             faces.init_schema(db)
@@ -329,6 +335,7 @@ class Catalogue:
                     db.execute("DELETE FROM recycle_intents WHERE photo_id=?", (row["id"],))
                 else:
                     finish_recycle(db, row["id"])
+            schema_version.stamp(db)
             db.commit()
         self.wake = threading.Event()
         self.stop = threading.Event()

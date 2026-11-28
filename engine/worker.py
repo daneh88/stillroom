@@ -47,6 +47,15 @@ MUTATIONS = {
 }
 
 
+def refuse(write, message):
+    for line in sys.stdin:
+        try:
+            request_id = json.loads(line).get("id")
+        except (ValueError, AttributeError):
+            request_id = None
+        write({"id": request_id, "error": message})
+
+
 def main():
     parser = argparse.ArgumentParser(description="Stillroom local photo catalogue")
     parser.add_argument("--data-dir", required=True)
@@ -63,7 +72,16 @@ def main():
 
     stream = ChangeStream(write) if args.events else None
     storage.apply_pending(Path(args.data_dir), startup=True)
-    library = Catalogue(args.data_dir, args.models_dir, on_change=stream.mark if stream else None)
+    try:
+        library = Catalogue(
+            args.data_dir, args.models_dir, on_change=stream.mark if stream else None
+        )
+    except ValueError as error:
+        # A catalogue this build must not open (for example one from a newer Stillroom).
+        # Stay up and explain on every request, so the desktop shows why instead of
+        # relaunching a worker that exits straight away.
+        refuse(write, str(error))
+        return
     watcher = SourceWatcher(library) if stream else None
     try:
         for line in sys.stdin:

@@ -15,6 +15,7 @@ from zipfile import ZipFile, ZIP_STORED
 
 import albums
 import media
+import schema_version
 
 
 CATALOGUE = "catalogue.sqlite3"
@@ -96,6 +97,10 @@ def verify(folder, info):
             or db.execute("PRAGMA foreign_key_check").fetchone()
         ):
             raise ValueError("The backup catalogue failed its integrity check.")
+        schema_version.require_supported(
+            db,
+            "This backup was made by a newer version of Stillroom. Install that version to restore it.",
+        )
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         if not {
             "photos",

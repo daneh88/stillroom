@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
 from catalogue import Catalogue, connect
 import media
+import schema_version
 import storage
 
 
@@ -204,6 +205,34 @@ class StorageTests(unittest.TestCase):
                 )
         self.assertEqual(self.call("albums")[0]["count"], 2)
         self.assertFalse((self.data / "restore-pending.json").exists())
+
+    def set_backup_version(self, backup, version):
+        with closing(sqlite3.connect(backup / storage.CATALOGUE)) as db:
+            db.execute(f"PRAGMA user_version={version}")
+        info = storage.read_manifest(backup)
+        info["files"][storage.CATALOGUE] = media.file_hash(backup / storage.CATALOGUE)
+        storage.write_manifest(backup, info)
+
+    def test_backups_carry_the_schema_version_and_newer_ones_are_refused(self):
+        backup = Path(
+            self.transfer("library_backup", destination=str(self.dest), originals=False)["path"]
+        )
+        with closing(sqlite3.connect(backup / storage.CATALOGUE)) as db:
+            self.assertEqual(schema_version.read(db), schema_version.VERSION)
+        self.set_backup_version(backup, schema_version.VERSION + 1)
+        with closing(connect(self.library.database)) as db:
+            with self.assertRaisesRegex(ValueError, "newer version of Stillroom"):
+                storage.prepare_restore(self.library, db, {"backup": str(backup)}, lambda _: None)
+        self.assertFalse((self.data / "restore-pending.json").exists())
+        # A backup from a release before schema versions (user_version 0) restores and is upgraded.
+        self.set_backup_version(backup, 0)
+        self.transfer("library_restore", backup=str(backup))
+        self.close_library()
+        storage.apply_pending(self.data)
+        self.open_library()
+        with closing(connect(self.library.database)) as db:
+            self.assertEqual(schema_version.read(db), schema_version.VERSION)
+        self.assertEqual(self.call("albums")[0]["count"], 2)
 
     def test_metadata_only_and_phone_busy(self):
         backup = Path(

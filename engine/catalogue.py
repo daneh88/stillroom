@@ -246,6 +246,31 @@ def recycle_checked(db, selected, kept):
     db.commit()
 
 
+# Methods that queue or release scanner work, so the background thread wakes at once.
+WAKES_SCANNER = {"import", "phone_start", "rescan", "rescan_root", "pause", "resume"}
+ALBUM_METHODS = (
+    "albums",
+    "create_album",
+    "update_album",
+    "delete_album",
+    "album_add",
+    "album_remove",
+)
+TIMELINE_EDITS = ("set_photo_flag", "correct_photo_dates", "set_stack_pick")
+TRANSFERS = {"library_backup": "backup", "library_restore": "restore", "album_export": "export"}
+
+
+def in_read(db, read):
+    """Run a read inside one transaction so all its queries see the same snapshot."""
+    db.execute("BEGIN")
+    return read(db)
+
+
+def backup_info(p):
+    info = storage.read_manifest(storage.directory(p.get("backup")))
+    return {"photos": info["photos"], "originals": info["originals"]}
+
+
 class Catalogue:
     def __init__(self, data_dir, models_dir, on_change=None):
         self.data = Path(data_dir).resolve()
@@ -309,6 +334,7 @@ class Catalogue:
         self.stop = threading.Event()
         self.notify = on_change or (lambda *domains: None)
         self.bulk_plan = None
+        self.routes = self._build_routes()
         self.match_batches = match_bulk.MatchBatches()
         self.transfers = storage.Transfers(self)
         self.phone = phone_transfer.Receiver(self)
@@ -539,247 +565,279 @@ class Catalogue:
         with contextlib.closing(connect(self.database)) as db:
             result = self.dispatch(db, method, params)
             db.commit()
-        if method in ("import", "phone_start", "rescan", "rescan_root", "pause", "resume"):
+        if method in WAKES_SCANNER:
             self.wake.set()
         return result
 
     def dispatch(self, db, method, p):
-        if method == "ocr_configure":
-            return self.text_index.configure(db, p)
-        if method == "ocr_status":
-            return self.text_index.status(db)
-        if method == "storage_status":
-            return self.transfers.status()
-        if method == "cancel_prepared_restore":
-            return self.transfers.cancel_restore()
-        if method == "backup_info":
-            info = storage.read_manifest(storage.directory(p.get("backup")))
-            return {"photos": info["photos"], "originals": info["originals"]}
-        if method in ("library_backup", "library_restore", "album_export"):
-            return self.transfers.start(
-                {
-                    "library_backup": "backup",
-                    "library_restore": "restore",
-                    "album_export": "export",
-                }[method],
-                p,
-            )
-        if method in (
-            "albums",
-            "create_album",
-            "update_album",
-            "delete_album",
-            "album_add",
-            "album_remove",
-        ):
-            return albums.dispatch(db, method, p)
-        if method == "memories":
-            return self.memories(db, p)
-        if method in memories.WRITES:
-            return memories.dispatch(db, method, p)
-        if method in places.READS or method in places.WRITES:
-            return places.dispatch(self, db, method, p)
-        if method == "status":
-            return self.status(db)
-        if method == "photos":
-            return self.photos(db, p)
-        if method == "timeline_index":
-            db.execute("BEGIN")
-            source, values = self.photo_source(db, p)
-            return timeline.index(db, p, source, values)
-        if method == "timeline_items":
-            db.execute("BEGIN")
-            return timeline.items(db, timeline.ids(p), photo_dict)
-        if method in ("set_photo_flag", "correct_photo_dates", "set_stack_pick"):
-            return timeline.edit(db, method, p)
-        if method == "duplicates":
-            return self.duplicates(db, p)
-        if method == "tags":
-            return tags.list_tags(db)
-        if method == "bulk_exact_preview":
-            from cleanup import ExactPlan
+        handler = self.routes.get(method)
+        if handler is None:
+            raise ValueError("Unknown library operation.")
+        return handler(db, method, p)
 
-            self.bulk_plan = ExactPlan(db)
-            return self.bulk_plan.summary
-        if method == "bulk_exact_recycle":
-            if self.bulk_plan is None:
-                raise ValueError("Review a cleanup preview before recycling.")
-            return self.bulk_plan.execute(self, db, p["token"], p.get("limit"))
-        if method == "folders":
-            return [
-                dict(r)
-                for r in db.execute(
-                    "SELECT folder path,COUNT(*) count FROM photos p WHERE available=1 AND "
-                    + video_media.PRIMARY_ITEM
-                    + " GROUP BY folder_key ORDER BY folder_key"
+    def _build_routes(self):
+        """Map each method name to exactly one handler(db, method, params)."""
+        routes = {}
+
+        def add(names, handler):
+            for name in names:
+                if name in routes:
+                    raise RuntimeError(f"Library method {name} has two handlers.")
+                routes[name] = handler
+
+        # Feature modules that route their own methods.
+        add(ALBUM_METHODS, lambda db, m, p: albums.dispatch(db, m, p))
+        add(memories.WRITES, lambda db, m, p: memories.dispatch(db, m, p))
+        add(places.READS | places.WRITES, lambda db, m, p: places.dispatch(self, db, m, p))
+        add(
+            people_review.READS | people_review.WRITES,
+            lambda db, m, p: people_review.dispatch(db, self, m, p),
+        )
+        add(TIMELINE_EDITS, lambda db, m, p: timeline.edit(db, m, p))
+        # Library browsing.
+        add(["status"], lambda db, m, p: self.status(db))
+        add(["memories"], lambda db, m, p: self.memories(db, p))
+        add(["photos"], lambda db, m, p: self.photos(db, p))
+        add(["photo"], lambda db, m, p: self.photo(db, p))
+        add(["timeline_index"], lambda db, m, p: self.timeline_index(db, p))
+        add(["timeline_items"], lambda db, m, p: self.timeline_items(db, p))
+        add(["folders"], lambda db, m, p: self.folders(db))
+        add(["tags"], lambda db, m, p: tags.list_tags(db))
+        add(["video_source"], lambda db, m, p: self.video_source(db, p))
+        # Sources and scanning.
+        add(["import"], lambda db, m, p: self.import_root(db, p))
+        add(["remove_root"], lambda db, m, p: self.remove_root(db, p))
+        add(["rescan"], lambda db, m, p: self.rescan(db))
+        add(["rescan_root"], lambda db, m, p: self.rescan_root(db, p))
+        add(("pause", "resume"), lambda db, m, p: self.set_paused(db, m == "pause"))
+        # Duplicates.
+        add(["duplicates"], lambda db, m, p: self.duplicates(db, p))
+        add(("keep_both", "recycle"), self.review_pair)
+        add(["bulk_exact_preview"], lambda db, m, p: self.bulk_exact_preview(db))
+        add(["bulk_exact_recycle"], lambda db, m, p: self.bulk_exact_recycle(db, p))
+        # Backup, restore, export, text indexing and phone transfer.
+        add(TRANSFERS, lambda db, m, p: self.transfers.start(TRANSFERS[m], p))
+        add(["storage_status"], lambda db, m, p: self.transfers.status())
+        add(["cancel_prepared_restore"], lambda db, m, p: self.transfers.cancel_restore())
+        add(["backup_info"], lambda db, m, p: backup_info(p))
+        add(["ocr_configure"], lambda db, m, p: self.text_index.configure(db, p))
+        add(["ocr_status"], lambda db, m, p: self.text_index.status(db))
+        add(["phone_start"], lambda db, m, p: self.phone_start(db, p))
+        add(["phone_status"], lambda db, m, p: self.phone.status())
+        add(["phone_stop"], lambda db, m, p: self.phone.stop())
+        # People and face suggestions.
+        add(["people"], lambda db, m, p: faces.people(db))
+        add(["person_faces"], lambda db, m, p: faces.person_faces(db, int(p["id"])))
+        add(["face_suggestions"], lambda db, m, p: self.face_suggestions(db, p))
+        add(["review_face_suggestion"], lambda db, m, p: self.review_face_suggestion(db, p))
+        add(["rescan_unnamed_faces"], lambda db, m, p: in_read(db, match_notice.rescan))
+        add(["match_suggestion_summary"], lambda db, m, p: in_read(db, match_notice.summary))
+        add(["mark_match_suggestions_seen"], self.mark_match_suggestions_seen)
+        add(["preview_match_batch"], self.preview_match_batch)
+        add(["accept_match_batch"], self.accept_match_batch)
+        add(("name_person", "merge_people", "split_face"), self.edit_people)
+        return routes
+
+    # Library browsing.
+
+    def photo(self, db, p):
+        with self.files_lock:
+            row = active_photo(db, p["id"])
+            original = checked_file(row)
+            movie = video_media.detail(db, row["id"])
+            preview = self.data / "previews" / (str(row["id"]) + ".jpg")
+            if movie.get("videoId") != row["id"] and not preview.is_file():
+                media.atomic_jpeg(media.read_image(original, 2400), preview, 90)
+            return {
+                **photo_dict(row),
+                "tags": tags.for_photo(db, row["id"]),
+                "location": places.photo_location(db, row["id"]),
+                **movie,
+            }
+
+    def timeline_index(self, db, p):
+        db.execute("BEGIN")
+        source, values = self.photo_source(db, p)
+        return timeline.index(db, p, source, values)
+
+    @staticmethod
+    def timeline_items(db, p):
+        db.execute("BEGIN")
+        return timeline.items(db, timeline.ids(p), photo_dict)
+
+    @staticmethod
+    def folders(db):
+        return [
+            dict(r)
+            for r in db.execute(
+                "SELECT folder path,COUNT(*) count FROM photos p WHERE available=1 AND "
+                + video_media.PRIMARY_ITEM
+                + " GROUP BY folder_key ORDER BY folder_key"
+            )
+        ]
+
+    def video_source(self, db, p):
+        with self.files_lock:
+            row = active_photo(db, p["id"])
+            if not db.execute(
+                "SELECT 1 FROM video_files WHERE photo_id=?", (row["id"],)
+            ).fetchone():
+                raise ValueError("Choose an indexed video.")
+            path = checked_file(row)
+            return {
+                "path": str(path),
+                "mime": video_media.FORMATS[path.suffix.lower()],
+                "bytes": row["bytes"],
+            }
+
+    # Sources and scanning.
+
+    def remove_root(self, db, p):
+        rid = int(p["id"])
+        with self.files_lock:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                "SELECT 1 FROM jobs WHERE root_id=? AND state IN ('queued','active')", (rid,)
+            ).fetchone():
+                raise ValueError(
+                    "This folder is being scanned. Finish or resume its scan before removing it."
                 )
-            ]
-        if method == "import":
-            return self.import_root(db, p)
-        if method == "phone_status":
-            return self.phone.status()
-        if method == "phone_stop":
-            return self.phone.stop()
-        if method == "phone_start":
-            with self.phone.lock:
-                if self.phone.server:
-                    raise ValueError("Stop the current transfer first.")
-                transfer = self.transfers.status()
-                if (
-                    transfer.get("operation") in ("backup", "restore")
-                    and transfer["state"] == "running"
-                    or (self.data / "restore-pending.json").exists()
-                ):
-                    raise ValueError(
-                        "Finish backing up or restoring before opening a phone transfer."
-                    )
-                self.import_root(db, {"mode": "index", "path": p.get("path")})
-                folder = Path(p["path"]).resolve(strict=True)
-                rid = db.execute(
-                    "SELECT id FROM roots WHERE path_key=? AND mode='index'", (media.key(folder),)
-                ).fetchone()[0]
-                return self.phone.start(
-                    folder, rid, os.getenv("STILLROOM_PHONE_LOOPBACK") and "127.0.0.1"
-                )
-        if method == "video_source":
-            with self.files_lock:
-                row = active_photo(db, p["id"])
-                if not db.execute(
-                    "SELECT 1 FROM video_files WHERE photo_id=?", (row["id"],)
-                ).fetchone():
-                    raise ValueError("Choose an indexed video.")
-                path = checked_file(row)
-                return {
-                    "path": str(path),
-                    "mime": video_media.FORMATS[path.suffix.lower()],
-                    "bytes": row["bytes"],
-                }
-        if method == "remove_root":
-            rid = int(p["id"])
-            with self.files_lock:
-                db.execute("BEGIN IMMEDIATE")
-                if db.execute(
-                    "SELECT 1 FROM jobs WHERE root_id=? AND state IN ('queued','active')", (rid,)
-                ).fetchone():
-                    raise ValueError(
-                        "This folder is being scanned. Finish or resume its scan before removing it."
-                    )
-                db.execute(
-                    """UPDATE photos SET available=0 WHERE id IN
-                  (SELECT m.photo_id FROM members m WHERE m.root_id=? AND NOT EXISTS
-                  (SELECT 1 FROM members shared WHERE shared.photo_id=m.photo_id AND shared.root_id<>?))""",
-                    (rid, rid),
-                )
-                db.execute("DELETE FROM members WHERE root_id=?", (rid,))
-                db.execute("DELETE FROM suppressed WHERE root_id=?", (rid,))
-                db.execute("DELETE FROM jobs WHERE root_id=?", (rid,))
-                db.execute("DELETE FROM roots WHERE id=?", (rid,))
-                db.commit()
-            return OK
-        if method == "rescan":
-            for row in db.execute("SELECT id FROM roots").fetchall():
-                self.enqueue(db, row[0])
-            return OK
-        if method == "rescan_root":
-            rid = int(p["id"])
-            exists = db.execute("SELECT 1 FROM roots WHERE id=?", (rid,)).fetchone()
-            return {"ok": True, "queued": bool(exists and self.enqueue(db, rid))}
-        if method in ("pause", "resume"):
+            db.execute(
+                """UPDATE photos SET available=0 WHERE id IN
+              (SELECT m.photo_id FROM members m WHERE m.root_id=? AND NOT EXISTS
+              (SELECT 1 FROM members shared WHERE shared.photo_id=m.photo_id AND shared.root_id<>?))""",
+                (rid, rid),
+            )
+            db.execute("DELETE FROM members WHERE root_id=?", (rid,))
+            db.execute("DELETE FROM suppressed WHERE root_id=?", (rid,))
+            db.execute("DELETE FROM jobs WHERE root_id=?", (rid,))
+            db.execute("DELETE FROM roots WHERE id=?", (rid,))
+            db.commit()
+        return OK
+
+    def rescan(self, db):
+        for row in db.execute("SELECT id FROM roots").fetchall():
+            self.enqueue(db, row[0])
+        return OK
+
+    def rescan_root(self, db, p):
+        rid = int(p["id"])
+        exists = db.execute("SELECT 1 FROM roots WHERE id=?", (rid,)).fetchone()
+        return {"ok": True, "queued": bool(exists and self.enqueue(db, rid))}
+
+    @staticmethod
+    def set_paused(db, paused):
+        # Pausing only applies while a scan is waiting or running; resuming always clears it.
+        if (
+            not paused
+            or db.execute("SELECT 1 FROM jobs WHERE state IN ('active','queued')").fetchone()
+        ):
+            db.execute("UPDATE settings SET value=? WHERE key='paused'", ("1" if paused else "0",))
+        return OK
+
+    # Duplicates.
+
+    def review_pair(self, db, method, p):
+        with self.files_lock:
+            db.execute("BEGIN IMMEDIATE")
+            if method == "keep_both":
+                a, b = confirmed_pair(db, p["a"], p["b"])
+                db.execute("INSERT INTO reviews(a,b) VALUES(?,?)", (a["id"], b["id"]))
+            else:
+                a, b = confirmed_pair(db, p["id"], p["keepId"])
+                selected = a if a["id"] == int(p["id"]) else b
+                kept = b if selected["id"] == a["id"] else a
+                recycle_checked(db, selected, kept)
+            db.commit()
+        return OK
+
+    def bulk_exact_preview(self, db):
+        from cleanup import ExactPlan
+
+        self.bulk_plan = ExactPlan(db)
+        return self.bulk_plan.summary
+
+    def bulk_exact_recycle(self, db, p):
+        if self.bulk_plan is None:
+            raise ValueError("Review a cleanup preview before recycling.")
+        return self.bulk_plan.execute(self, db, p["token"], p.get("limit"))
+
+    # Phone transfer.
+
+    def phone_start(self, db, p):
+        with self.phone.lock:
+            if self.phone.server:
+                raise ValueError("Stop the current transfer first.")
+            transfer = self.transfers.status()
             if (
-                method == "resume"
-                or db.execute("SELECT 1 FROM jobs WHERE state IN ('active','queued')").fetchone()
+                transfer.get("operation") in ("backup", "restore")
+                and transfer["state"] == "running"
+                or (self.data / "restore-pending.json").exists()
             ):
-                db.execute(
-                    "UPDATE settings SET value=? WHERE key='paused'",
-                    ("1" if method == "pause" else "0",),
-                )
-            return OK
-        if method == "photo":
-            with self.files_lock:
-                row = active_photo(db, p["id"])
-                original = checked_file(row)
-                movie = video_media.detail(db, row["id"])
-                preview = self.data / "previews" / (str(row["id"]) + ".jpg")
-                if movie.get("videoId") != row["id"] and not preview.is_file():
-                    media.atomic_jpeg(media.read_image(original, 2400), preview, 90)
-                return {
-                    **photo_dict(row),
-                    "tags": tags.for_photo(db, row["id"]),
-                    "location": places.photo_location(db, row["id"]),
-                    **movie,
-                }
-        if method in ("keep_both", "recycle"):
-            with self.files_lock:
-                db.execute("BEGIN IMMEDIATE")
-                if method == "keep_both":
-                    a, b = confirmed_pair(db, p["a"], p["b"])
-                    db.execute("INSERT INTO reviews(a,b) VALUES(?,?)", (a["id"], b["id"]))
-                else:
-                    a, b = confirmed_pair(db, p["id"], p["keepId"])
-                    selected = a if a["id"] == int(p["id"]) else b
-                    kept = b if selected["id"] == a["id"] else a
-                    recycle_checked(db, selected, kept)
-                db.commit()
-            return OK
-        if method in people_review.READS or method in people_review.WRITES:
-            return people_review.dispatch(db, self, method, p)
-        if method == "people":
-            return faces.people(db)
-        if method == "person_faces":
-            return faces.person_faces(db, int(p["id"]))
-        if method == "rescan_unnamed_faces":
-            db.execute("BEGIN")
-            return match_notice.rescan(db)
-        if method == "match_suggestion_summary":
-            db.execute("BEGIN")
-            return match_notice.summary(db)
-        if method == "mark_match_suggestions_seen":
-            with self.files_lock:
-                db.execute("BEGIN IMMEDIATE")
-                return match_notice.mark_seen(db, p["id"], p["faceIds"])
-        if method == "preview_match_batch":
-            with self.files_lock:
-                db.execute("BEGIN")
-                return self.match_batches.preview(db, p["id"])
-        if method == "accept_match_batch":
-            with self.files_lock:
-                db.execute("BEGIN IMMEDIATE")
-                return self.match_batches.accept(db, p["id"], p["token"])
-        if method == "face_suggestions":
-            db.execute("BEGIN")
-            return faces.find_suggestions(
+                raise ValueError("Finish backing up or restoring before opening a phone transfer.")
+            self.import_root(db, {"mode": "index", "path": p.get("path")})
+            folder = Path(p["path"]).resolve(strict=True)
+            rid = db.execute(
+                "SELECT id FROM roots WHERE path_key=? AND mode='index'", (media.key(folder),)
+            ).fetchone()[0]
+            return self.phone.start(
+                folder, rid, os.getenv("STILLROOM_PHONE_LOOPBACK") and "127.0.0.1"
+            )
+
+    # People and face suggestions.
+
+    @staticmethod
+    def face_suggestions(db, p):
+        db.execute("BEGIN")
+        return faces.find_suggestions(
+            db,
+            p["id"],
+            p.get("limit", 24),
+            new_first=p.get("newFirst", False),
+            retain_face_ids=p.get("retainFaceIds", []),
+            strength=p.get("strength", "strong"),
+            offset=p.get("offset", 0),
+        )
+
+    def review_face_suggestion(self, db, p):
+        with self.files_lock:
+            db.execute("BEGIN IMMEDIATE")
+            return faces.review_suggestion(
                 db,
                 p["id"],
-                p.get("limit", 24),
-                new_first=p.get("newFirst", False),
-                retain_face_ids=p.get("retainFaceIds", []),
-                strength=p.get("strength", "strong"),
-                offset=p.get("offset", 0),
+                p["faceId"],
+                p["sourcePersonId"],
+                p["decision"],
+                photo_hash=p.get("photoHash"),
+                undo_token=p.get("undoToken"),
             )
-        if method == "review_face_suggestion":
-            with self.files_lock:
-                db.execute("BEGIN IMMEDIATE")
-                return faces.review_suggestion(
-                    db,
-                    p["id"],
-                    p["faceId"],
-                    p["sourcePersonId"],
-                    p["decision"],
-                    photo_hash=p.get("photoHash"),
-                    undo_token=p.get("undoToken"),
+
+    def mark_match_suggestions_seen(self, db, method, p):
+        with self.files_lock:
+            db.execute("BEGIN IMMEDIATE")
+            return match_notice.mark_seen(db, p["id"], p["faceIds"])
+
+    def preview_match_batch(self, db, method, p):
+        with self.files_lock:
+            db.execute("BEGIN")
+            return self.match_batches.preview(db, p["id"])
+
+    def accept_match_batch(self, db, method, p):
+        with self.files_lock:
+            db.execute("BEGIN IMMEDIATE")
+            return self.match_batches.accept(db, p["id"], p["token"])
+
+    def edit_people(self, db, method, p):
+        with self.files_lock:
+            if method == "name_person":
+                result = faces.name_person(
+                    db, int(p["id"]), p["name"], on_merge=transfer_person_rules
                 )
-        if method in ("name_person", "merge_people", "split_face"):
-            with self.files_lock:
-                if method == "name_person":
-                    result = faces.name_person(
-                        db, int(p["id"]), p["name"], on_merge=transfer_person_rules
-                    )
-                elif method == "merge_people":
-                    result = faces.merge_people(
-                        db, int(p["sourceId"]), int(p["targetId"]), on_merge=transfer_person_rules
-                    )
-                else:
-                    result = faces.split_face(db, int(p["faceId"]))
-                db.commit()
-                return result
-        raise ValueError("Unknown library operation.")
+            elif method == "merge_people":
+                result = faces.merge_people(
+                    db, int(p["sourceId"]), int(p["targetId"]), on_merge=transfer_person_rules
+                )
+            else:
+                result = faces.split_face(db, int(p["faceId"]))
+            db.commit()
+            return result

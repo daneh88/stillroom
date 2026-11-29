@@ -1,6 +1,12 @@
-# Stillroom 1.7
+# Stillroom
 
-Stillroom is a local photo and video library for Windows x64. Browse by date, person, place, folder or visual tag, and revisit memories from earlier years. Face recognition, text recognition, tagging and place names run on your PC.
+**A photo library for Windows that keeps everything on your PC.** Stillroom works like an online photo service, with a timeline, people, places, memories, albums and duplicate clean-up, but it needs no account, cloud or server. Face recognition, text recognition, tagging and place names all run locally, and nothing is sent anywhere.
+
+![Stillroom's Timeline in dark mode, with a row of memory cards above the photos](docs/screenshots/timeline-memories-1.7.png)
+
+**[Download the Windows installer](https://github.com/daneh88/stillroom/releases/latest)** for Windows x64. Stillroom is free and open source under the [GNU GPL v3](LICENSE).
+
+The rest of this page is the user guide for Stillroom 1.7.
 
 ## Start your library
 
@@ -87,6 +93,10 @@ Run this command in PowerShell from the project directory.
 ```
 
 The script freezes the Python worker, installs the pinned npm dependency tree, checks the Svelte frontend and builds the Tauri NSIS installer. Its standard output is `src-tauri\target\release\bundle\nsis\Stillroom_1.7.0_x64-setup.exe`. A custom `CARGO_TARGET_DIR` changes the output root. For development, prepare the worker with `.\scripts\build-windows.ps1 -EngineOnly`, run `npm ci`, then `npm run tauri -- dev`.
+
+## Licence
+
+Stillroom is free software under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE) and the [third-party notices](NOTICE.md). To help, read [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md).
 
 ## Project files
 

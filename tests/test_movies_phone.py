@@ -4,12 +4,14 @@ from contextlib import closing
 import os
 from pathlib import Path
 import shutil
+import socket
 import struct
 import sys
 import tempfile
 import time
 import unittest
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -19,6 +21,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
 from catalogue import Catalogue, connect
+import phone_transfer
 import video_media
 
 MOVIES = ROOT / "tests/fixtures/movies"
@@ -194,6 +197,23 @@ class MovieTest(unittest.TestCase):
         self.assertFalse(self.app.request("phone_stop", {})["active"])
         with self.assertRaises((URLError, ConnectionError)):
             upload("photo.jpg", session["code"], payload)
+
+    def test_phone_server_drops_idle_connections(self):
+        # A device on the network must not hold worker threads open by never sending a request.
+        # The real limit is checked here; the connection below uses a shorter one to stay fast.
+        self.assertIsNotNone(phone_transfer.UploadHandler.timeout)
+        self.assertLessEqual(phone_transfer.UploadHandler.timeout, 60)
+        with (
+            patch.dict(os.environ, STILLROOM_PHONE_LOOPBACK="1"),
+            patch.object(phone_transfer.UploadHandler, "timeout", 0.5),
+        ):
+            session = self.app.request("phone_start", {"path": str(self.folder)})
+            self.addCleanup(self.app.request, "phone_stop", {})
+            host, port = urlsplit(session["urls"][0]).netloc.split(":")
+            with socket.create_connection((host, int(port)), timeout=5) as idle:
+                started = time.monotonic()
+                self.assertEqual(idle.recv(1), b"")
+            self.assertLess(time.monotonic() - started, 4)
 
 
 if __name__ == "__main__":

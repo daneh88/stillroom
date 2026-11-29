@@ -83,6 +83,18 @@
         ><button class="soft-btn" on:click={() => configure(true)}>Retry text indexing</button>{/if}
     </fieldset>
     <fieldset><legend>Library backup and restore</legend><Transfer {restored} /></fieldset>
+    <fieldset
+      ><legend>About</legend>
+      <p
+        >Stillroom {__APP_VERSION__} is free software under the GNU General Public License, version 3
+        or later. It comes with no warranty. Source code: github.com/daneh88/stillroom</p
+      >
+      <p
+        >Place names from GeoNames (CC BY 4.0). Map outlines from Natural Earth. Face models from
+        OpenCV Zoo, visual tags from Microsoft's TinyCLIP. The full licence texts are in the
+        Stillroom installation folder.</p
+      ></fieldset
+    >
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   </div></Modal
 >

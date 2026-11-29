@@ -2,7 +2,8 @@
 name = "stillroom"
 version = "1.7.0"
 description = "A local desktop photo library"
-authors = ["Stillroom"]
+authors = ["The Stillroom authors"]
+license = "GPL-3.0-or-later"
 edition = "2021"
 
 [build-dependencies]

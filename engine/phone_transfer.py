@@ -201,6 +201,9 @@ class Receiver:
 
 class UploadHandler(BaseHTTPRequestHandler):
     server_version = "Stillroom"
+    # Seconds a socket may wait for data, from the request line through every upload chunk.
+    # Without it, idle connections from the network would hold worker threads indefinitely.
+    timeout = 20
 
     def log_message(self, *args):
         pass
@@ -255,7 +258,6 @@ class UploadHandler(BaseHTTPRequestHandler):
         if not s.slots.acquire(blocking=False):
             return self.reply(429, {"error": "Other uploads are busy. Try again."})
         try:
-            self.connection.settimeout(20)
             name = safe_name(parse_qs(parts.query).get("name", [""])[0])
             size = int(self.headers.get("Content-Length", "-1"))
             if not 0 < size <= MAX_BYTES:

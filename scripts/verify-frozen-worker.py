@@ -74,7 +74,8 @@ def wait_for_import(api, total):
 
 def verify_named_person_across_imports(worker, models, fixtures):
     with tempfile.TemporaryDirectory(prefix="stillroom-repeat-person-") as temporary:
-        base = Path(temporary)
+        # Resolve 8.3 short names such as RUNNER~1; the worker stores resolved paths.
+        base = Path(temporary).resolve()
         first, second, data = base / "First album", base / "Second album", base / "Data"
         first.mkdir()
         second.mkdir()
@@ -126,7 +127,8 @@ def main():
     register_heif_opener()
     project = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="stillroom-codecs-") as temporary:
-        base = Path(temporary)
+        # Resolve 8.3 short names such as RUNNER~1; the worker stores resolved paths.
+        base = Path(temporary).resolve()
         source, destination, data = (base / name for name in ("Source été", "Library", "Data"))
         source.mkdir()
         destination.mkdir()
